@@ -61,12 +61,6 @@
           <span class="swap-b">展开零件</span>
         </span>
       </button>
-      <button id="annotations-toggle" class="tool-button icon-only" type="button" aria-label="显示全部部件功能" title="显示全部部件功能" aria-pressed="false" hidden>
-        <span class="icon-swap">
-          <span class="icon-a" aria-hidden="true"></span>
-          <span class="icon-b" aria-hidden="true"></span>
-        </span>
-      </button>
       <button id="overview-toggle" class="tool-button icon-only" type="button" aria-label="场景全景" title="场景全景" aria-pressed="false" hidden>
         <span class="icon-swap">
           <span class="icon-a" aria-hidden="true"></span>
@@ -85,12 +79,6 @@
     </section>
 
     <p id="viewer-status" role="status" aria-live="polite"></p>
-
-    <!-- 全 17 部件同时功能标注层（外围防遮挡、防重叠） -->
-    <div id="all-annotations" aria-hidden="true">
-      <svg id="all-leaders" aria-hidden="true"></svg>
-      <div id="all-cards"></div>
-    </div>
 
     <!-- 单零件 3D 引线与液态玻璃详情浮层（自动避让整车轮廓） -->
     <div id="part-leader" aria-hidden="true"></div>

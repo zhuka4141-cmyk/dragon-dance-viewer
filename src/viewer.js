@@ -242,7 +242,6 @@ export async function createViewer(container, parts, events) {
   let overview = false;
   let lastClose = null;
   let isUserOrbiting = false;
-  let showAllAnnotations = false;
 
   const roamInput = { x: 0, y: 0 };
   const roamVel = new THREE.Vector3();
@@ -474,50 +473,29 @@ export async function createViewer(container, parts, events) {
   }
 
   function updateAnchor() {
-    if (driveMode) return;
-    const carRect = anchor || showAllAnnotations ? computeCarScreenRect() : null;
+    if (driveMode || !anchor) return;
+    const carRect = computeCarScreenRect();
 
-    if (anchor) {
-      if (anchor.partIndex != null) {
-        pose.getPartWorldCenter(anchor.partIndex, projected);
-      } else {
-        anchor.object.localToWorld(projected.copy(anchor.point));
-      }
-      anchorDirection.copy(projected).sub(camera.position);
-      const distance = anchorDirection.length();
-      projected.project(camera);
-      const inView = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1;
-      anchorRay.set(camera.position, anchorDirection.normalize());
-      const visible = inView && !blocked(anchorRay, distance);
-      events.onAnchorMove(
-        visible
-          ? {
-              x: (projected.x * 0.5 + 0.5) * container.clientWidth,
-              y: (0.5 - projected.y * 0.5) * container.clientHeight,
-            }
-          : null,
-        carRect,
-      );
+    if (anchor.partIndex != null) {
+      pose.getPartWorldCenter(anchor.partIndex, projected);
+    } else {
+      anchor.object.localToWorld(projected.copy(anchor.point));
     }
-
-    if (showAllAnnotations && events.onAllAnchorsMove) {
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      const items = [];
-      // 使用 car-pose.js 严格校验过的 O(1) 实时世界几何中心，100% 精准贴合零件无漂移！
-      for (let i = 0; i < mappings.length; i++) {
-        pose.getPartWorldCenter(i, projected);
-        projected.project(camera);
-        const visible = Math.abs(projected.z) <= 1 && Math.abs(projected.x) <= 1.2 && Math.abs(projected.y) <= 1.2;
-        items.push({
-          id: mappings[i].id,
-          x: (projected.x * 0.5 + 0.5) * w,
-          y: (0.5 - projected.y * 0.5) * h,
-          visible,
-        });
-      }
-      events.onAllAnchorsMove(items, carRect);
-    }
+    anchorDirection.copy(projected).sub(camera.position);
+    const distance = anchorDirection.length();
+    projected.project(camera);
+    const inView = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1;
+    anchorRay.set(camera.position, anchorDirection.normalize());
+    const visible = inView && !blocked(anchorRay, distance);
+    events.onAnchorMove(
+      visible
+        ? {
+            x: (projected.x * 0.5 + 0.5) * container.clientWidth,
+            y: (0.5 - projected.y * 0.5) * container.clientHeight,
+          }
+        : null,
+      carRect,
+    );
   }
 
   const fire = createFireOutline(renderer);
@@ -1334,10 +1312,6 @@ export async function createViewer(container, parts, events) {
           part.target = !id || part.id === id ? 1 : FADED_OPACITY;
         }
       }
-      invalidate();
-    },
-    setShowAllAnnotations(enabled) {
-      showAllAnnotations = Boolean(enabled);
       invalidate();
     },
     startDrive(mode) {

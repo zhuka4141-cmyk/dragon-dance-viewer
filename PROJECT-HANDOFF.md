@@ -17,7 +17,7 @@
 | 场景键 | 内容与来源 |
 |---|---|
 | `tai-hang` | 香港大坑书馆街及火龍文化館，参考[实景照片](https://commons.wikimedia.org/wiki/Special:Redirect/page/136962680)建模，不是现场扫描。 |
-| `spa` | 比利时斯帕 Eau Rouge / Raidillon 局部场景，参考[实景照片](https://commons.wikimedia.org/wiki/File:Eau_Rouge_at_Spa_Francorchamps.jpg)建模，不按真实赛道全尺测绘。 |
+| `spa` | 比利时斯帕-弗朗科尔尚 1:24 写实全赛道（7.004 km），基于 TUMFTM 中心线与 Terrarium DEM 在浏览器运行时程序化生成 `spa-circuit.js` + `spa-circuit.json`。 |
 | `world-finals` | 用户提供的 2022 F1 in Schools 微缩赛道 CAD。保留 24 米双车道、护栏、起终点门、发车装置与原附件贴图；周围是额外搭建的展馆。 |
 
 ## 代码与资产
@@ -27,7 +27,8 @@
 | [index.html](index.html)、[main.js](src/main.js)、[style.css](src/style.css) | 全屏界面、控件、介绍浮层和静态图回退。 |
 | [viewer.js](src/viewer.js) | WebGL 渲染器、镜头、灯光阴影、场景切换、射线拾取和零件淡化。 |
 | [worlds.js](src/worlds.js)、[backgrounds.js](src/backgrounds.js) | 场景注册和按需加载、视角预设、场景选择菜单与素材署名。`backgrounds.js` 是历史命名，现在不负责照片背景。 |
-| [tai-hang.js](src/worlds/tai-hang.js)、[spa.js](src/worlds/spa.js)、[world-finals-hall.js](src/worlds/world-finals-hall.js) | 大坑街景、斯帕弯道、微缩赛道展馆的 3D 几何。 |
+| [tai-hang.js](src/worlds/tai-hang.js)、[spa-circuit.js](src/worlds/spa-circuit.js)、[world-finals-hall.js](src/worlds/world-finals-hall.js) | 大坑街景、斯帕写实全赛道、微缩赛道展馆的 3D 几何。 |
+| [spa-circuit.json](public/assets/spa-circuit.json)、[build-spa-data.mjs](scripts/build-spa-data.mjs) | 约 129 KB 斯帕中心线与地形网格数据；再生成可执行 `node scripts/build-spa-data.mjs`。 |
 | [car-pose.js](src/car-pose.js)、[fire-outline.js](src/fire-outline.js)、[parts.js](src/parts.js) | 轮胎落地和爆炸抬升、火焰轮廓着色、17 个零件的中文说明。实体制造工艺未记录，说明只描述可核实的建模和材质。 |
 | [dragon.glb](public/assets/dragon.glb)、[parts.json](public/assets/parts.json) | 网页赛车约 17.5 MB，使用 Meshopt 压缩。清单的 `id` 对应 GLB 根节点子级名称；`offset` 是爆炸位移。 |
 | [world-finals.glb](public/assets/world-finals.glb) | 约 2.2 MB 的赛道模型，含 7 张内嵌贴图。 |

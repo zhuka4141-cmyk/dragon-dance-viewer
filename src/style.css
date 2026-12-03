@@ -625,78 +625,6 @@ main.is-driving .scene-tools {
 #close:active { transform: scale(0.92); }
 #close:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff; }
 
-/* ===== 全 17 部件同时功能标注层（外围环绕不遮车） ===== */
-#all-annotations {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.36s var(--ease-out);
-}
-#all-annotations.is-visible { opacity: 1; }
-#all-leaders {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-#all-leaders polyline {
-  fill: none;
-  stroke: rgba(255, 206, 158, 0.62);
-  stroke-width: 1.25;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-#all-leaders circle {
-  fill: #ffd0a6;
-  stroke: #141c24;
-  stroke-width: 1.5;
-}
-.all-card {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 214px;
-  padding: 6px 10px 7px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: linear-gradient(145deg, rgba(30, 40, 52, 0.72), rgba(16, 23, 32, 0.84));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px rgba(0, 0, 0, 0.3);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
-  text-align: left;
-  color: #f5f7fb;
-  font: inherit;
-  cursor: pointer;
-  pointer-events: auto;
-  will-change: transform, opacity;
-  transition:
-    border-color 0.24s var(--ease-out),
-    background-color 0.24s var(--ease-out),
-    opacity 0.24s var(--ease-out);
-}
-#all-annotations:not(.is-visible) .all-card { pointer-events: none; }
-.all-card:hover {
-  border-color: rgba(255, 198, 146, 0.75);
-  background: linear-gradient(145deg, rgba(46, 58, 72, 0.88), rgba(24, 34, 46, 0.92));
-}
-.all-card strong {
-  display: block;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #ffd9b4;
-  line-height: 1.25;
-}
-.all-card span {
-  display: block;
-  margin-top: 2px;
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: rgba(240, 244, 249, 0.9);
-}
-
 /* ===== 上帝视角全景漫游虚拟摇杆 ===== */
 #roam-pad {
   position: absolute;
@@ -1167,8 +1095,6 @@ main.is-driving[data-drive="drag"] .drag-controls {
   .tool-button.icon-only { width: 40px; }
   #drive-toggle { min-width: 88px; padding: 0 11px; }
   #assembly-toggle { min-width: 80px; }
-  .all-card { width: 132px; padding: 5px 8px; }
-  .all-card span { display: none; }
   .steering-wheel { width: 132px; height: 132px; }
   .pedal-brake { width: 68px; height: 90px; }
   .pedal-gas { width: 74px; height: 112px; }

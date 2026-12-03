@@ -4,8 +4,6 @@ import { initScenePicker } from './backgrounds.js';
 import { clampDt, damp } from './motion.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
-import tagsIcon from 'lucide/icons/tags.svg?raw';
-import tagsOffIcon from 'lucide/icons/x.svg?raw';
 import driveIcon from 'lucide/icons/flag.svg?raw';
 import volumeOnIcon from 'lucide/icons/volume-2.svg?raw';
 import volumeOffIcon from 'lucide/icons/volume-x.svg?raw';
@@ -24,13 +22,9 @@ const sceneLoadFill = document.getElementById('scene-load-fill');
 
 const detail = document.getElementById('detail');
 const leader = document.getElementById('part-leader');
-const allAnnotationsEl = document.getElementById('all-annotations');
-const allLeadersSvg = document.getElementById('all-leaders');
-const allCardsContainer = document.getElementById('all-cards');
 
 const driveToggle = document.getElementById('drive-toggle');
 const assemblyToggle = document.getElementById('assembly-toggle');
-const annotationsToggle = document.getElementById('annotations-toggle');
 const overviewToggle = document.getElementById('overview-toggle');
 const status = document.getElementById('viewer-status');
 
@@ -79,14 +73,11 @@ const roamKnob = document.getElementById('roam-knob');
 driveToggle.querySelector('.btn-icon').innerHTML = driveIcon;
 overviewToggle.querySelector('.icon-a').innerHTML = overviewIcon;
 overviewToggle.querySelector('.icon-b').innerHTML = closeViewIcon;
-annotationsToggle.querySelector('.icon-a').innerHTML = tagsIcon;
-annotationsToggle.querySelector('.icon-b').innerHTML = tagsOffIcon;
 driveMuteBtn.innerHTML = volumeOnIcon;
 driveRestartBtn.innerHTML = rotateIcon;
 
 let exploded = true;
 let overview = false;
-let showAll = false;
 let viewer = null;
 let scenePickerApi = null;
 let parts = [];
@@ -260,164 +251,9 @@ function positionAnnotation(point, carRect) {
   }
 }
 
-// ===== 全 17 部件同屏功能标注（左右外围防遮挡 + 1D 防重叠求解器） =====
-const allCardNodes = new Map();
-
-function initAllAnnotationCards(partList) {
-  allCardsContainer.replaceChildren();
-  allLeadersSvg.replaceChildren();
-  allCardNodes.clear();
-
-  for (const part of partList) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'all-card';
-    const title = document.createElement('strong');
-    title.textContent = part.name;
-    const fnText = document.createElement('span');
-    fnText.textContent = descriptions[part.id]?.[2] ?? '';
-    btn.append(title, fnText);
-    btn.addEventListener('click', () => {
-      // 点击任意全标注标签：平滑退出全标注并打开该零件完整 3D 详情。
-      viewer?.highlightPart(null);
-      setAllAnnotations(false);
-      select(part.id, null);
-    });
-    btn.addEventListener('pointerenter', () => {
-      viewer?.highlightPart(part.id);
-      line.style.stroke = '#ffb366';
-      line.style.strokeWidth = '2.2';
-    });
-    btn.addEventListener('pointerleave', () => {
-      viewer?.highlightPart(null);
-      line.style.stroke = '';
-      line.style.strokeWidth = '';
-    });
-    allCardsContainer.append(btn);
-
-    const ns = 'http://www.w3.org/2000/svg';
-    const line = document.createElementNS(ns, 'polyline');
-    const dot = document.createElementNS(ns, 'circle');
-    dot.setAttribute('r', '3.2');
-    allLeadersSvg.append(line, dot);
-
-    allCardNodes.set(part.id, { btn, line, dot, curX: 0, curY: 0, init: false });
-  }
-}
-
-function solveVerticalStack(items, topBound, bottomBound, gap) {
-  if (!items.length) return;
-  items.sort((a, b) => a.desiredY - b.desiredY);
-  // 向下推开确保零重叠
-  let cursor = topBound;
-  for (const item of items) {
-    item.y = Math.max(item.desiredY, cursor);
-    cursor = item.y + item.h + gap;
-  }
-  // 若底部溢出则向上回压
-  const overflow = items[items.length - 1].y + items[items.length - 1].h - bottomBound;
-  if (overflow > 0) {
-    items[items.length - 1].y -= overflow;
-    for (let i = items.length - 2; i >= 0; i--) {
-      const maxAllowed = items[i + 1].y - items[i].h - gap;
-      if (items[i].y > maxAllowed) items[i].y = maxAllowed;
-    }
-    if (items[0].y < topBound) {
-      const shift = topBound - items[0].y;
-      for (const item of items) item.y += shift;
-    }
-  }
-}
-
-function updateAllAnnotations(items, carRect) {
-  if (!showAll || !items.length) return;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  const isCompact = w <= 720;
-  const cardW = isCompact ? 132 : 214;
-  const margin = isCompact ? 10 : 16;
-  const topBound = isCompact ? 62 : 68;
-  const bottomBound = h - margin;
-  const gap = isCompact ? 5 : 7;
-  const centerX = carRect ? carRect.cx : w * 0.5;
-
-  const leftCol = [];
-  const rightCol = [];
-
-  for (const item of items) {
-    const entry = allCardNodes.get(item.id);
-    if (!entry) continue;
-    const cardH = entry.btn.offsetHeight || (isCompact ? 28 : 48);
-    const record = { ...item, entry, h: cardH, desiredY: item.y - cardH * 0.5, y: 0 };
-    if (item.x < centerX) leftCol.push(record);
-    else rightCol.push(record);
-  }
-
-  // 若某一侧过多（超过 10 个），将最靠近中线的项均衡挪到另一侧，视觉更舒展。
-  while (leftCol.length > 9 && rightCol.length < 9) {
-    leftCol.sort((a, b) => b.x - a.x);
-    rightCol.push(leftCol.shift());
-  }
-  while (rightCol.length > 9 && leftCol.length < 9) {
-    rightCol.sort((a, b) => a.x - b.x);
-    leftCol.push(rightCol.shift());
-  }
-
-  solveVerticalStack(leftCol, topBound, bottomBound, gap);
-  solveVerticalStack(rightCol, topBound, bottomBound, gap);
-
-  const leftX = Math.max(margin, Math.min((carRect ? carRect.left : w * 0.3) - cardW - 22, w * 0.25 - cardW * 0.5));
-  const rightX = Math.min(
-    w - margin - cardW,
-    Math.max((carRect ? carRect.right : w * 0.7) + 22, w * 0.75 - cardW * 0.5),
-  );
-
-  const placeColumn = (col, x, isLeft) => {
-    for (const item of col) {
-      const { entry } = item;
-      if (!entry.init) {
-        entry.curX = x;
-        entry.curY = item.y;
-        entry.init = true;
-      } else {
-        entry.curX += (x - entry.curX) * 0.24;
-        entry.curY += (item.y - entry.curY) * 0.24;
-      }
-      entry.btn.style.transform = `translate3d(${entry.curX.toFixed(1)}px, ${entry.curY.toFixed(1)}px, 0)`;
-      entry.btn.style.opacity = item.visible ? '1' : '0.25';
-
-      const anchorEdgeX = isLeft ? entry.curX + cardW : entry.curX;
-      const anchorEdgeY = entry.curY + item.h * 0.5;
-      const elbowX = isLeft ? anchorEdgeX + 14 : anchorEdgeX - 14;
-      entry.line.setAttribute(
-        'points',
-        `${item.x.toFixed(1)},${item.y.toFixed(1)} ${elbowX.toFixed(1)},${anchorEdgeY.toFixed(1)} ${anchorEdgeX.toFixed(1)},${anchorEdgeY.toFixed(1)}`,
-      );
-      entry.dot.setAttribute('cx', item.x.toFixed(1));
-      entry.dot.setAttribute('cy', item.y.toFixed(1));
-      entry.line.style.opacity = item.visible ? '1' : '0.2';
-      entry.dot.style.opacity = item.visible ? '1' : '0.2';
-    }
-  };
-
-  placeColumn(leftCol, Math.max(margin, leftX), true);
-  placeColumn(rightCol, Math.min(w - margin - cardW, rightX), false);
-}
-
-function setAllAnnotations(next) {
-  showAll = Boolean(next);
-  if (showAll) select(null);
-  annotationsToggle.setAttribute('aria-pressed', String(showAll));
-  annotationsToggle.title = showAll ? '关闭全部部件功能' : '显示全部部件功能';
-  allAnnotationsEl.classList.toggle('is-visible', showAll);
-  allAnnotationsEl.setAttribute('aria-hidden', String(!showAll));
-  viewer?.setShowAllAnnotations(showAll);
-}
-
 // ===== 选中单零件逻辑 =====
 function select(id, hit) {
   const part = parts.find((entry) => entry.id === id);
-  if (part && showAll) setAllAnnotations(false);
   if (!part) {
     cardMotion.open = false;
     cardMotion.initialized = false;
@@ -504,17 +340,11 @@ assemblyToggle.addEventListener('click', () => {
   assemblyToggle.setAttribute('aria-pressed', String(exploded));
 });
 
-annotationsToggle.addEventListener('click', () => {
-  if (!viewer) return;
-  setAllAnnotations(!showAll);
-});
-
 overviewToggle.addEventListener('click', () => {
   if (!viewer) return;
   overview = !overview;
   if (overview) {
     select(null);
-    setAllAnnotations(false);
   }
   viewer.setOverview(overview);
   stage.classList.toggle('is-overview', overview);
@@ -764,7 +594,6 @@ function updateDriveTelemetry(data) {
 async function enterDriveMode() {
   if (!viewer) return;
   select(null);
-  setAllAnnotations(false);
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
 
@@ -840,7 +669,6 @@ window.addEventListener('keydown', (event) => {
     }
     if (!document.getElementById('scene-picker').matches(':popover-open')) {
       select(null);
-      if (showAll) setAllAnnotations(false);
     }
     return;
   }
@@ -922,10 +750,8 @@ function fallback(error) {
   console.error(error);
   viewer = null;
   select(null);
-  setAllAnnotations(false);
   scenePickerApi?.disable();
   driveToggle.hidden = true;
-  annotationsToggle.hidden = true;
   overviewToggle.hidden = true;
   assemblyToggle.hidden = false;
   stage.classList.remove('is-ready', 'is-overview', 'is-driving');
@@ -948,13 +774,11 @@ async function start() {
   if (!response.ok) throw new Error(`Parts HTTP ${response.status}`);
   parts = await response.json();
   if (!parts.every(({ id }) => Object.hasOwn(descriptions, id))) throw new Error('部件介绍不完整');
-  initAllAnnotationCards(parts);
 
   const liveViewer = await createViewer(canvas, parts, {
     onProgress: ({ ratio, stage: stageText }) => setLoadProgress(ratio, stageText),
     onSelect: select,
     onAnchorMove: positionAnnotation,
-    onAllAnchorsMove: updateAllAnnotations,
     onWorldTransition: (alpha) => {
       if (!sceneLoadPill.classList.contains('is-visible')) {
         sceneTransition.style.opacity = String(alpha);
@@ -973,7 +797,6 @@ async function start() {
 
   assemblyToggle.hidden = false;
   driveToggle.hidden = false;
-  annotationsToggle.hidden = false;
   overviewToggle.hidden = false;
   scenePickerApi = initScenePicker(stage, switchWorldWithFeedback, (id) => {
     syncDriveButtonLabel(id);

@@ -1,109 +1,5 @@
 import * as THREE from 'three';
-import { buildSpaTrack } from './spa-drive.js';
-import { createSpaStartGantry, enhanceSpaMaterials, getLampGlowTexture, repairSpaGeometry } from './spa-enhance.js';
-
-/** 清理 GLB 中自带的 240mm 样例车，强化 39 种材质微质感，对齐发车线至原点 (+Z 前进) 并提取闭环中心线。 */
-function alignSpaCircuit(gltf) {
-  const { scene, animations = [] } = gltf;
-  scene.updateMatrixWorld(true);
-
-  let specimen = null;
-  let startFinish = null;
-  const toRemove = [];
-
-  scene.traverse((node) => {
-    const name = node.name || '';
-    if (!specimen && /animated.?route/i.test(name) && /stem|240/i.test(name)) {
-      specimen = node;
-    }
-    if (!startFinish && /start.?\/?.?finish/i.test(name)) {
-      startFinish = node;
-    }
-    if (/06.*stem|stem.?racing|stationary.?scale.?specimen|240.?mm/i.test(name)) {
-      toRemove.push(node);
-    }
-  });
-
-  const worldPos = new THREE.Vector3(-7.4219, 4.2826, -28.241);
-  let yaw = -2.61887;
-  const specimenParentMatrix = new THREE.Matrix4();
-
-  if (specimen) {
-    specimen.getWorldPosition(worldPos);
-    const quat = new THREE.Quaternion();
-    specimen.getWorldQuaternion(quat);
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
-    yaw = Math.atan2(forward.x, forward.z);
-    if (specimen.parent) {
-      specimen.parent.updateWorldMatrix(true, false);
-      specimenParentMatrix.copy(specimen.parent.matrixWorld);
-    }
-  } else {
-    const rootNode = scene.children[0];
-    if (rootNode) {
-      rootNode.updateWorldMatrix(true, false);
-      specimenParentMatrix.copy(rootNode.matrixWorld);
-    }
-  }
-
-  if (startFinish) {
-    const startBox = new THREE.Box3().setFromObject(startFinish);
-    if (!startBox.isEmpty()) {
-      worldPos.y = (startBox.min.y + startBox.max.y) * 0.5;
-    }
-  }
-
-  for (const node of toRemove) {
-    if (node.parent) node.parent.remove(node);
-  }
-
-  let legendGroup = null;
-  scene.traverse((node) => {
-    const nm = (node.name || '').toLowerCase();
-    if (!legendGroup && /turn.?identifiers|map.?legend/.test(nm)) {
-      legendGroup = node;
-    }
-    if (!node.isMesh) return;
-    // 树林（25.6 万面）与远山地形（27.9 万面）不参与车底 PCF 阴影接收，直接砍半 GPU 片元开销。
-    const isRoadSurface = /asphalt|shoulder|kerb|grid|start.?\/?.?finish|white.?line/.test(nm);
-    node.receiveShadow = isRoadSurface;
-    node.castShadow = false;
-  });
-
-  enhanceSpaMaterials(scene);
-
-  const pivot = new THREE.Group();
-  pivot.name = 'Spa-Francorchamps 1:24 Circuit';
-  scene.position.sub(worldPos);
-  pivot.add(scene);
-  pivot.rotation.y = -yaw;
-
-  // 在斯帕起终点正前方挂载精致 1:24 F1 碳钢发车龙门架与 5 组真实发光红灯盒
-  const startGantry = createSpaStartGantry();
-  pivot.add(startGantry.group);
-  pivot.updateMatrixWorld(true);
-
-  let track = null;
-  const lapClip = animations[0];
-  const posTrack = lapClip?.tracks.find((t) => /\.position$/i.test(t.name));
-  if (posTrack && posTrack.values.length >= 9) {
-    const values = posTrack.values;
-    const rawPts = [];
-    const v = new THREE.Vector3();
-    const rotY = new THREE.Matrix4().makeRotationY(-yaw);
-    for (let i = 0; i < values.length; i += 3) {
-      v.set(values[i], values[i + 1], values[i + 2]).applyMatrix4(specimenParentMatrix);
-      v.sub(worldPos).applyMatrix4(rotY);
-      rawPts.push([v.x, v.y, v.z]);
-    }
-    track = buildSpaTrack(rawPts);
-  }
-
-  // 一次性修复全部 53 处悬空碎石/缓冲区劈穿护栏穿帮，并预烘焙 O(1) 真实柏油高度与横坡表。
-  repairSpaGeometry(pivot, track);
-
-  return { group: pivot, track, startGantry, legendGroup };
-}
+import { getLampGlowTexture } from './spa-enhance.js';
 
 /**
  * 为 2022 世界总决赛微缩赛道的 5 盏实体起跑红灯、3 盏终点绿灯与背光计时大屏创建动态控制器。
@@ -351,10 +247,12 @@ const worlds = {
     },
   },
   spa: {
-    estimatedBytes: 36_850_000,
-    load: async (loader, onProgress) => {
-      const gltf = await loader.loadAsync('./assets/spa-francorchamps.glb', onProgress);
-      return alignSpaCircuit(gltf);
+    estimatedBytes: 132_007,
+    load: async (_loader, onProgress) => {
+      const fileLoader = new THREE.FileLoader().setResponseType('json');
+      const data = await fileLoader.loadAsync('./assets/spa-circuit.json', onProgress);
+      const { createSpaCircuit } = await import('./worlds/spa-circuit.js');
+      return createSpaCircuit(data);
     },
     sky: 0xa9c4dc,
     skyTop: 0x3b72b4,
