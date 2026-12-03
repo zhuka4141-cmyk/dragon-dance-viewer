@@ -89,7 +89,7 @@ export function initScenePicker(stage, setWorld, onSceneChange) {
     button.className = 'scene-option';
     const thumbnail = new Image();
     thumbnail.alt = '';
-    thumbnail.src = `/assets/backdrop-${scene.id}-thumb.webp`;
+    thumbnail.src = `./assets/backdrop-${scene.id}-thumb.webp`;
     const label = document.createElement('span');
     const name = document.createElement('strong');
     name.textContent = scene.name;

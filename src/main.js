@@ -129,7 +129,7 @@ setLoadProgress(0.06, '正在初始化三维渲染引擎');
 
 // ===== 双层静态回退图平滑交叉淡变 =====
 function switchStill(isExploded) {
-  const nextSrc = `/assets/${isExploded ? 'exploded' : 'assembly'}-transparent.webp`;
+  const nextSrc = `./assets/${isExploded ? 'exploded' : 'assembly'}-transparent.webp`;
   const nextAlt = isExploded ? '龙舞赛车 Blender 爆炸渲染图' : '龙舞赛车 Blender 总装渲染图';
   if (activeStill.getAttribute('src') === nextSrc) return;
   standbyStill.src = nextSrc;
@@ -943,7 +943,7 @@ async function start() {
   setLoadProgress(0.08, '加载部件数据与渲染引擎');
   const [{ createViewer }, response] = await Promise.all([
     import('./viewer.js'),
-    fetch('/assets/parts.json'),
+    fetch('./assets/parts.json'),
   ]);
   if (!response.ok) throw new Error(`Parts HTTP ${response.status}`);
   parts = await response.json();

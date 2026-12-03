@@ -353,7 +353,7 @@ const worlds = {
   spa: {
     estimatedBytes: 36_850_000,
     load: async (loader, onProgress) => {
-      const gltf = await loader.loadAsync('/assets/spa-francorchamps.glb', onProgress);
+      const gltf = await loader.loadAsync('./assets/spa-francorchamps.glb', onProgress);
       return alignSpaCircuit(gltf);
     },
     sky: 0xa9c4dc,
@@ -380,7 +380,7 @@ const worlds = {
     estimatedBytes: 2_350_000,
     load: async (loader, onProgress) => {
       const [{ scene }, { createWorldFinalsHall }] = await Promise.all([
-        loader.loadAsync('/assets/world-finals.glb', onProgress),
+        loader.loadAsync('./assets/world-finals.glb', onProgress),
         import('./worlds/world-finals-hall.js'),
       ]);
       scene.traverse((node) => {

@@ -108,7 +108,7 @@ export async function createViewer(container, parts, events) {
   let mappings;
   try {
     reportProgress(0.08, '加载三维赛车模型');
-    ({ scene: model } = await loader.loadAsync('/assets/dragon.glb', (progress) => {
+    ({ scene: model } = await loader.loadAsync('./assets/dragon.glb', (progress) => {
       const p = normalizeLoadProgress(progress.loaded, progress.total, DRAGON_ESTIMATED_BYTES);
       reportProgress(0.08 + p * 0.7, '加载三维赛车模型');
     }));
