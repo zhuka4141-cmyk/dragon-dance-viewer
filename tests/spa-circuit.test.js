@@ -121,7 +121,7 @@ test('building and grandstand footprints clear track centerline and scene stays 
   assert.ok(totalTriangles < 1_600_000, `Triangle budget exceeded: ${totalTriangles}`);
 });
 
-test('Kemmel crest stays grounded at low speed and visibly launches and lands at racing speed', () => {
+test('Kemmel crest stays grounded at low speed and produces a brief controlled jump at racing speed', () => {
   const { track } = built;
   const crest = markArcLength(track, 'les_combes') - 11;
   function crossCrest(kmh) {
@@ -158,6 +158,7 @@ test('Kemmel crest stays grounded at low speed and visibly launches and lands at
 
   assert.equal(crossCrest(70).flightTime, 0);
   const fast = crossCrest(215);
-  assert.ok(fast.flightTime > 0.25 && fast.height > 0.025, JSON.stringify(fast));
+  assert.ok(fast.flightTime > 0.15 && fast.flightTime < 0.48, JSON.stringify(fast));
+  assert.ok(fast.height > 0.012 && fast.height < 0.031, JSON.stringify(fast));
   assert.ok(fast.landingCompression > 0.003, JSON.stringify(fast));
 });

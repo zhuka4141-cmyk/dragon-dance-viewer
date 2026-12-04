@@ -1,8 +1,9 @@
 import { clampDt, damp } from './motion.js';
+import { createPedals, STOPPED_SPEED } from './drive-controls.js';
 import { brakingSlip, createSuspension, GRAVITY, SCALE } from './suspension.js';
 
 export const SPA_SCALE = SCALE;
-export const MAX_SPEED_KMH = 260;
+export const MAX_SPEED_KMH = 235;
 const MAX_SPEED_MPS = MAX_SPEED_KMH / 3.6 / SPA_SCALE;
 export const ASPHALT_HALF_WIDTH = 0.255;
 export const KERB_HALF_WIDTH = 0.345;
@@ -12,7 +13,7 @@ export const CORRIDOR_HALF_WIDTH = 0.56;
 const WHEELBASE = 0.145;
 const LF = 0.070;
 const LR = 0.075;
-const GEAR_LIMITS_KMH = [0, 63, 98, 133, 165, 192, 218, 242, MAX_SPEED_KMH];
+const GEAR_LIMITS_KMH = [0, 58, 89, 120, 150, 175, 198, 217, MAX_SPEED_KMH];
 const SUBSTEP_SEC = 1 / 120;
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
@@ -302,6 +303,7 @@ function computeGearAndRpm(speedKmh, throttle, reversing) {
  */
 export function createRaceEngine(track, wheelLayout) {
   const input = { steer: 0, throttle: 0, brake: 0 };
+  const pedals = createPedals();
   const suspension = createSuspension(wheelLayout);
   const stateHeightAt = (x, z) => track.sampleSurface(x, z, state.trackIndex).surfaceY;
   const state = {
@@ -321,6 +323,7 @@ export function createRaceEngine(track, wheelLayout) {
     yawRate: 0,
     speedMps: 0,
     speedKmh: 0,
+    throttle: 0,
     steerAngle: 0, // 方向盘归一化转角 [-1, 1]（右正左负）
     frontSteerRad: 0, // 前轮真实物理转向角 (rad，左正右负供 Three.js rotation.y 直接使用)
     wheelSpin: 0,
@@ -357,6 +360,7 @@ export function createRaceEngine(track, wheelLayout) {
     state.yawRate = 0;
     state.speedMps = 0;
     state.speedKmh = 0;
+    state.throttle = 0;
     state.steerAngle = 0;
     state.frontSteerRad = 0;
     state.wheelSpin = 0;
@@ -378,6 +382,7 @@ export function createRaceEngine(track, wheelLayout) {
     state.prevS = 0;
     state.shiftFlash = 0;
     state.downshiftBlip = 0;
+    pedals.reset();
     suspension.reset(state, stateHeightAt);
   }
 
@@ -410,22 +415,26 @@ export function createRaceEngine(track, wheelLayout) {
         state.phase = 'racing';
       }
       const targetRpm = 5200 + input.throttle * 6200;
+      state.throttle = input.throttle * 0.45;
       state.rpm = damp(state.rpm, targetRpm, 11, dt);
-      state.steerAngle = damp(state.steerAngle, input.steer, 14, dt);
-      state.frontSteerRad = -state.steerAngle * 0.42;
+      state.steerAngle = damp(state.steerAngle, input.steer, 9, dt);
+      state.frontSteerRad = -state.steerAngle * 0.39;
       return state;
     }
 
     const finished = state.phase === 'finished';
-    const throttle = finished ? 0 : input.throttle;
-    const brake = finished ? 0.55 : input.brake;
+    const { throttle, brake, reverse } = pedals.step(
+      finished ? 0 : input.throttle, finished ? 0 : input.brake, state.vx, dt,
+    );
+    const braking = finished ? 0.55 : brake;
+    state.throttle = throttle;
     const steerInput = finished ? 0 : input.steer;
 
     // 方向盘平滑阻尼 + 速度自适应转向比（高速时渐进收紧前轮转角保持稳定性）
     const speedRatio = Math.min(1, Math.abs(state.vx) / MAX_SPEED_MPS);
-    const steerSpeed = Math.abs(steerInput) > Math.abs(state.steerAngle) ? 13 : 17;
+    const steerSpeed = Math.abs(steerInput) > Math.abs(state.steerAngle) ? 9.5 : 13;
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
-    const maxWheelSteerRad = Math.max(0.055, 0.42 * (1 - 0.8 * Math.pow(speedRatio, 0.72)));
+    const maxWheelSteerRad = 0.39 * (1 - 0.79 * Math.pow(speedRatio, 0.76));
     // 右转 steerAngle > 0 -> 轮胎顺时针转（Three.js Y 轴 rotation.y 为负值）
     const deltaRight = state.steerAngle * maxWheelSteerRad;
     state.frontSteerRad = -deltaRight;
@@ -434,8 +443,8 @@ export function createRaceEngine(track, wheelLayout) {
     state.surface =
       absLat <= ASPHALT_HALF_WIDTH ? 'asphalt' : absLat <= KERB_HALF_WIDTH ? 'kerb' : 'offtrack';
 
-    const surfaceGrip = state.surface === 'asphalt' ? 1.0 : state.surface === 'kerb' ? 0.90 : 0.56;
-    const surfaceDrag = state.surface === 'asphalt' ? 0.08 : state.surface === 'kerb' ? 0.22 : 1.1;
+    const surfaceGrip = state.surface === 'asphalt' ? 1.0 : state.surface === 'kerb' ? 0.94 : 0.65;
+    const surfaceDrag = state.surface === 'asphalt' ? 0.08 : state.surface === 'kerb' ? 0.17 : 0.82;
 
     const downforce = 0.19 * speedRatio ** 2;
     const projBefore = track.project(state.x, state.z, state.trackIndex);
@@ -448,27 +457,24 @@ export function createRaceEngine(track, wheelLayout) {
     // 静止驻车 Auto-Hold：坡道不溜车、零俯仰/垂向微颤
     const isParkedIdle =
       grounded &&
-      Math.abs(state.vx) < 0.025 &&
+      Math.abs(state.vx) <= (braking > 0.03 ? STOPPED_SPEED : 0.025) &&
       Math.abs(state.vy) < 0.02 &&
-      ((throttle < 0.03 && brake < 0.03) || (finished && state.vx <= 0.015));
+      !reverse && throttle < 0.03;
 
     // Air drag acts at all throttle positions. Tire forces follow the available normal load.
     const shiftCut = state.shiftFlash > 0.04 ? 0.68 : 1;
     const curKmh = Math.max(0, state.vx) * 3.6 * SPA_SCALE;
-    const limiter = Math.max(0, Math.min(1, (MAX_SPEED_KMH - curKmh) / 12));
-    const fullThrottleAcc = (1.62 * shiftCut * surfaceGrip * limiter * Math.min(1, gripFromLoad))
-      / (1 + Math.pow(curKmh / 210, 1.45));
+    const limiter = Math.max(0, Math.min(1, (MAX_SPEED_KMH - curKmh) / 14));
+    const fullThrottleAcc = (1.43 * shiftCut * surfaceGrip * limiter * Math.min(1, gripFromLoad))
+      / (1 + Math.pow(curKmh / 200, 1.45));
     const driveAccel = throttle * fullThrottleAcc;
     const drag = 0.017 * state.vx * Math.abs(state.vx) + surfaceDrag * state.vx * Math.min(1, gripFromLoad);
     let tireAccel = driveAccel;
 
-    if (brake > 0.02) tireAccel = 0;
-    if (!isParkedIdle && grounded && brake > 0.02) {
-      if (state.vx > 0.03) {
-        tireAccel -= brake * 1.65 * surfaceGrip * gripFromLoad;
-      } else if (!finished) {
-        tireAccel -= brake * 0.36 * gripFromLoad;
-      }
+    if (grounded && braking > 0.02) {
+      tireAccel = -Math.sign(state.vx) * braking * 1.45 * surfaceGrip * gripFromLoad;
+    } else if (grounded && reverse) {
+      tireAccel = -input.brake * 0.32 * gripFromLoad;
     }
     const ax = isParkedIdle ? 0 : tireAccel - drag + gravityAccel;
     const loadShift = Math.max(-0.22, Math.min(0.22, -ax * 0.14));
@@ -486,14 +492,16 @@ export function createRaceEngine(track, wheelLayout) {
     } else {
       // 过弯侧滑引起的轮胎滚动诱导阻力
       const slipDrag = Math.min(0.45, Math.abs(state.vy) * 0.55) * Math.sign(state.vx) * Math.min(1, gripFromLoad);
+      const previousVx = state.vx;
       state.vx += (ax - slipDrag) * dt;
+      if (grounded && braking > 0.02 && state.vx * previousVx <= 0) state.vx = 0;
 
       const minReverseMps = -(40 / 3.6 / SPA_SCALE);
       if (state.vx < minReverseMps) {
         state.vx = minReverseMps;
       }
 
-      if (Math.abs(state.vx) < 0.008 && throttle < 0.02 && brake < 0.02) {
+      if (Math.abs(state.vx) < 0.008 && throttle < 0.02 && !reverse) {
         state.vx = 0;
       }
       if (finished && state.vx < 0.015) state.vx = 0;
@@ -517,14 +525,14 @@ export function createRaceEngine(track, wheelLayout) {
         const alphaFront = deltaRight * dirSign - Math.atan2(state.vy - state.yawRate * LF, vSafe);
         const alphaRear = -Math.atan2(state.vy + state.yawRate * LR, vSafe);
 
-        const latGripBase = 1.65 * surfaceGrip * Math.sqrt(1 - 0.66 * brake ** 2);
+        const latGripBase = 1.65 * surfaceGrip * Math.sqrt(1 - 0.48 * braking ** 2);
         const fyFront = pacejkaLateral(alphaFront, latGripBase, frontLoad);
         const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04, rearLoad);
 
         const ay = fyFront + fyRear;
         const yawTorque = -(fyFront * LF - fyRear * LR) * 32.0;
 
-        const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio);
+        const yawDamp = -state.yawRate * (3.8 + 2.0 * speedRatio);
         state.yawRate += (yawTorque + yawDamp) * dt;
         state.vy += (ay + state.vx * state.yawRate - state.vy * 1.6) * dt;
 
@@ -585,9 +593,9 @@ export function createRaceEngine(track, wheelLayout) {
         impact = speed > 1e-4 ? Math.min(1, vOut / speed) : 1;
         const scrapeKeep = Math.exp(-(1.2 + impact * 3.2) * dt);
         newVTan = vTan * scrapeKeep;
-        newVOut = -Math.max(0.18, vOut * 0.35);
+        newVOut = -Math.max(0.09, vOut * 0.23);
       } else {
-        newVOut = Math.min(vOut, -0.1);
+        newVOut = Math.min(vOut, -0.055);
       }
 
       // 仅当车头指向墙外时顺护栏弹性偏转至略朝赛道内侧的切线方向，绝不阻碍玩家主动向内转向
@@ -597,8 +605,8 @@ export function createRaceEngine(track, wheelLayout) {
         const trackYaw = Math.atan2(htx, htz);
         const guideYaw =
           headingAlong >= -0.25
-            ? normalizeAngle(trackYaw + wallSign * 0.14)
-            : normalizeAngle(trackYaw + Math.PI - wallSign * 0.14);
+            ? normalizeAngle(trackYaw + wallSign * 0.20)
+            : normalizeAngle(trackYaw + Math.PI - wallSign * 0.20);
         const diff = normalizeAngle(guideYaw - state.yaw);
         const alignRate = Math.min(1, dt * 14 + (vOut > 0.05 ? impact * 0.42 : 0));
         state.yaw = normalizeAngle(state.yaw + diff * alignRate);
@@ -620,7 +628,7 @@ export function createRaceEngine(track, wheelLayout) {
     state.longG = ax / GRAVITY;
     state.speedMps = Math.sign(state.vx || 1) * Math.hypot(state.vx, state.vy);
     state.speedKmh = Math.min(MAX_SPEED_KMH, Math.abs(state.speedMps) * 3.6 * SPA_SCALE);
-    state.brakeSlip = state.airborne ? 0 : brakingSlip(brake, state.vx);
+    state.brakeSlip = state.airborne ? 0 : brakingSlip(finished ? braking : Math.min(braking, input.brake), state.vx);
     state.wheelSpin += (state.vx * (1 - 0.7 * state.brakeSlip) * dt) / 0.0165;
     const slipRaw = Math.max(0, (maxSlip - 0.09) * 3.8) * Math.min(1, Math.abs(state.vx) / 0.8);
     state.slipIntensity = state.airborne ? 0 : damp(state.slipIntensity, Math.min(1, Math.max(slipRaw, state.brakeSlip)), 12, dt);

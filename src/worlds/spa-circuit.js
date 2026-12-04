@@ -181,7 +181,7 @@ function buildCurveData(data) {
   for (let i = lesCombes - 1; i >= 0 && distanceToCorner < 13; i--) {
     distanceToCorner += rawPts[i].distanceTo(rawPts[i + 1]);
     const t = (distanceToCorner - 11) / 1.7;
-    if (Math.abs(t) < 1) rawPts[i].y += 0.085 * (1 - t * t) ** 3;
+    if (Math.abs(t) < 1) rawPts[i].y += 0.058 * (1 - t * t) ** 3;
   }
 
   const curve = new THREE.CatmullRomCurve3(rawPts, true, 'centripetal');

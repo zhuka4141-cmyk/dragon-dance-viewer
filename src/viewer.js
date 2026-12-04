@@ -81,6 +81,7 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
   }
 
   function step(dt, baseOpacity = 0.65, nextColor = null) {
+    if (!points.visible) return;
     if (nextColor != null) material.color.setHex(nextColor);
     let alive = 0;
     for (let i = 0; i < count; i++) {
@@ -102,7 +103,6 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
     geometry.attributes.color.needsUpdate = true;
     material.opacity = alive > 0 ? Math.min(baseOpacity, (alive / count) * baseOpacity * 1.8) : 0;
     if (alive === 0) points.visible = false;
-    return alive > 0;
   }
 
   return { reset, emit, step };
@@ -289,6 +289,8 @@ export async function createViewer(container, parts, events) {
   let spaEngine = null;
   let streetEngine = null;
   let driveShadowPrimed = false;
+  let driveShadowDelay = 0;
+  let plumeDelay = 0;
   let prevLightsLit = 0;
   let prevDrivePhase = '';
 
@@ -301,9 +303,17 @@ export async function createViewer(container, parts, events) {
   let driveSavedExplode = 1;
   const driveCamPos = new THREE.Vector3();
   const driveCamTarget = new THREE.Vector3();
+  const chaseEye = new THREE.Vector3();
+  const chaseAnchor = new THREE.Vector3();
   const fpvEye = new THREE.Vector3();
-  const fpvTarget = new THREE.Vector3();
-  const fpvUp = new THREE.Vector3();
+  const fpvRotation = new THREE.Euler(0, 0, 0, 'YXZ');
+  const driveView = { ready: false, yaw: 0, pitch: 0, roll: 0 };
+  const touchDevice = window.matchMedia('(any-pointer: coarse)');
+
+  function setPixelRatio() {
+    const limit = driveMode ? (touchDevice.matches ? 1.15 : 1.5) : 2;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, limit));
+  }
 
   const ids = new Map(mappings.map(({ object, id }) => [object, id]));
   const indexById = new Map(mappings.map(({ id }, idx) => [id, idx]));
@@ -785,19 +795,103 @@ export async function createViewer(container, parts, events) {
     return hasInput || roamVel.lengthSq() > 1e-5;
   }
 
-  let shadowFrameToggle = 0;
   const streetIsPaved = () => true;
   const spaIsPaved = (wheel) => {
     const surface = world.track.project(wheel.worldX, wheel.worldZ, spaEngine.state.trackIndex);
     return Math.abs(surface.lateral) + wheel.width / 2 < ASPHALT_HALF_WIDTH;
   };
 
+  function updateDrivePlume(st, dt) {
+    const dust = st.surface === 'offtrack';
+    const emits = dust ? st.speedKmh > 38 : st.speedKmh > 24 && st.slipIntensity > 0.54;
+    plumeDelay = Math.max(0, plumeDelay - dt);
+    if (!st.airborne && emits && plumeDelay === 0) {
+      plumeDelay = 0.065;
+      const rearX = -Math.sin(st.yaw) * 0.19;
+      const rearZ = -Math.cos(st.yaw) * 0.19;
+      for (const wheel of st.wheels) {
+        if (wheel.z >= 0 || !wheel.grounded) continue;
+        tirePlume.emit(wheel.worldX, wheel.groundY + 0.011, wheel.worldZ,
+          rearX + (Math.random() - 0.5) * 0.07, 0.05 + Math.random() * 0.05,
+          rearZ + (Math.random() - 0.5) * 0.07, 0.27 + Math.random() * 0.12);
+      }
+    }
+    tirePlume.step(dt, dust ? 0.34 : 0.24, emits ? (dust ? 0xb5a68e : 0xe4e8ec) : null);
+  }
+
+  function updateDriveShadow(st, dt) {
+    driveShadowDelay -= dt;
+    if (driveShadowPrimed && (driveShadowDelay > 0 || (st.speedKmh < 0.2 && !st.airborne))) return;
+    driveShadowPrimed = true;
+    driveShadowDelay = touchDevice.matches ? 0.052 : 0.034;
+    key.target.position.set(st.x, st.y, st.z);
+    key.target.updateMatrixWorld();
+    key.position.copy(targetLightPos).add(key.target.position);
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  function updateDriveCamera(st, dt, track) {
+    const firstFrame = !driveView.ready;
+    driveView.ready = true;
+    const speed = Math.min(1, st.speedKmh / (track ? MAX_SPEED_KMH : STREET_MAX_SPEED_KMH));
+    const yawDelta = st.yaw - driveView.yaw;
+    const turn = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
+    driveView.yaw = firstFrame ? st.yaw : damp(driveView.yaw, driveView.yaw + turn, firstPerson ? 14 : 8, dt);
+    const sinY = Math.sin(driveView.yaw);
+    const cosY = Math.cos(driveView.yaw);
+
+    let fov;
+    let near;
+    if (firstPerson) {
+      const posePitch = st.pitch * 0.5;
+      const poseRoll = st.roll * 0.18;
+      driveView.pitch = firstFrame ? posePitch : damp(driveView.pitch, posePitch, 7, dt);
+      driveView.roll = firstFrame ? poseRoll : damp(driveView.roll, poseRoll, 6, dt);
+      fpvRotation.set(driveView.pitch, driveView.yaw, driveView.roll);
+      fpvEye.set(0, 0.0345, 0.018).applyQuaternion(carRig.quaternion).add(carRig.position);
+      camera.position.copy(fpvEye);
+      controls.target.set(-st.steerAngle * 0.013, -0.008, 0.75).applyEuler(fpvRotation).add(fpvEye);
+      camera.up.set(0, 1, 0).applyEuler(fpvRotation);
+      fov = 62 + speed * 5;
+      near = 0.004;
+    } else {
+      const roadY = track?.sampleSurface(st.x, st.z, st.trackIndex).surfaceY ?? 0;
+      const followY = roadY + (st.y - roadY) * 0.32;
+      const back = 0.45 + speed * 0.055;
+      const ahead = 0.31 + speed * 0.13;
+      driveCamPos.set(st.x - sinY * back, followY + 0.173, st.z - cosY * back);
+      driveCamTarget.set(st.x + sinY * ahead, followY + 0.055, st.z + cosY * ahead);
+      if (firstFrame) {
+        chaseEye.copy(driveCamPos);
+        controls.target.copy(driveCamTarget);
+      } else {
+        chaseEye.lerp(driveCamPos, 1 - Math.exp(-10 * dt));
+        controls.target.lerp(driveCamTarget, 1 - Math.exp(-11 * dt));
+      }
+      camera.position.copy(chaseEye);
+      if (track) {
+        const underCamera = track.sampleSurface(camera.position.x, camera.position.z, st.trackIndex).surfaceY;
+        camera.position.y = Math.max(camera.position.y, underCamera + 0.093);
+      } else if (world.colliders?.length) {
+        chaseAnchor.set(st.x, st.y + 0.08, st.z);
+        const clear = resolveCameraPosition(chaseAnchor, chaseEye, world.colliders);
+        camera.position.set(clear.x, clear.y, clear.z);
+      }
+      camera.up.set(0, 1, 0);
+      fov = 48 + speed * 6;
+      near = 0.01;
+    }
+    camera.fov = firstFrame ? fov : damp(camera.fov, fov, 5, dt);
+    camera.near = near;
+    camera.updateProjectionMatrix();
+    camera.lookAt(controls.target);
+  }
+
   function stepSpaDrive(dt) {
     if (!spaEngine) return false;
     const st = spaEngine.step(dt);
 
-    // 同步点亮 3D 斯帕发车龙门架上的 5 组实体 F1 红灯！
-    world?.startGantry?.setLights(st.phase === 'countdown' ? st.lightsLit : 0);
+    if (st.lightsLit !== prevLightsLit) world?.startGantry?.setLights(st.lightsLit);
 
     if (st.phase === 'countdown' && st.lightsLit > prevLightsLit) {
       audio.playBeep(520, 0.11, 0.24);
@@ -814,7 +908,7 @@ export async function createViewer(container, parts, events) {
 
     audio.updateEngine({
       rpm: st.rpm,
-      throttle: st.phase === 'finished' ? 0 : st.rpm > 5800 ? 0.85 : 0.2,
+      throttle: st.throttle,
       surface: st.surface,
       speedKmh: st.speedKmh,
       shiftFlash: st.shiftFlash,
@@ -829,83 +923,9 @@ export async function createViewer(container, parts, events) {
     applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
     tireMarks.update(st.wheels, st.brakeSlip, spaIsPaved);
 
-    // 高侧滑或冲入砂石缓冲区时，后双轮扬起烟雾/沙尘粒子
-    const sinY = Math.sin(st.yaw);
-    const cosY = Math.cos(st.yaw);
-    if (!st.airborne && (st.slipIntensity > 0.22 || (st.surface === 'offtrack' && st.speedKmh > 20)) && st.speedKmh > 12) {
-      const dust = st.surface === 'offtrack';
-      for (const side of [-0.036, 0.036]) {
-        const wx = st.x - sinY * 0.068 - cosY * side;
-        const wz = st.z - cosY * 0.068 + sinY * side;
-        tirePlume.emit(
-          wx,
-          carY + 0.012,
-          wz,
-          -sinY * 0.25 + (Math.random() - 0.5) * 0.12,
-          0.08 + Math.random() * 0.08,
-          -cosY * 0.25 + (Math.random() - 0.5) * 0.12,
-          0.32 + Math.random() * 0.18,
-        );
-      }
-      tirePlume.step(dt, dust ? 0.55 : 0.42, dust ? 0xb5a68e : 0xe4e8ec);
-    } else {
-      tirePlume.step(dt, 0.42);
-    }
-
-    // 静止时不重复刷新阴影贴图；高速行驶时隔帧轻刷以保持满帧丝滑
-    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
-      driveShadowPrimed = true;
-      key.target.position.set(st.x, carY, st.z);
-      key.target.updateMatrixWorld();
-      key.position.set(st.x + targetLightPos.x, carY + targetLightPos.y, st.z + targetLightPos.z);
-      renderer.shadowMap.needsUpdate = true;
-    }
-
-    const speedRatio = Math.min(1, st.speedKmh / MAX_SPEED_KMH);
-
-    if (firstPerson) {
-      // 真实 F1 车手第一人称驾驶舱视角：隐藏头盔，位于 Halo 拱梁下方平视前翼与双前轮
-      carRig.updateMatrixWorld(true);
-      fpvEye.set(0, 0.0345, 0.018).applyMatrix4(carRig.matrixWorld);
-      fpvTarget.set(-st.steerAngle * 0.04, 0.032, 0.75).applyMatrix4(carRig.matrixWorld);
-      fpvUp.set(0, 1, 0).applyQuaternion(carRig.quaternion);
-
-      camera.position.copy(fpvEye);
-      controls.target.copy(fpvTarget);
-      camera.up.copy(fpvUp);
-      camera.fov = damp(camera.fov, 60 + speedRatio * 14, 9, dt);
-      camera.near = 0.004;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    } else {
-      // 真实 F1 动感追尾机位（跟随车尾实际速度矢量与侧滑）
-      const backDist = 0.42 + speedRatio * 0.11;
-      const height = 0.152 + speedRatio * 0.024;
-
-      driveCamPos.set(
-        st.x - sinY * backDist - cosY * st.steerAngle * 0.055,
-        carY + height,
-        st.z - cosY * backDist + sinY * st.steerAngle * 0.055,
-      );
-      driveCamTarget.set(
-        st.x + sinY * (0.3 + speedRatio * 0.34) - cosY * st.steerAngle * 0.03,
-        carY + 0.054,
-        st.z + cosY * (0.3 + speedRatio * 0.34) + sinY * st.steerAngle * 0.03,
-      );
-
-      const camAlpha = 1 - Math.exp(-11.5 * dt);
-      if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
-      else camera.position.lerp(driveCamPos, camAlpha);
-      const cameraRoadY = world.track.sampleSurface(camera.position.x, camera.position.z, st.trackIndex).surfaceY;
-      camera.position.y = Math.max(camera.position.y, cameraRoadY + 0.09);
-      if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
-      else controls.target.lerp(driveCamTarget, 1 - Math.exp(-14 * dt));
-      camera.up.set(0, 1, 0);
-      camera.fov = damp(camera.fov, 44 + speedRatio * 17, 7, dt);
-      camera.near = 0.01;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    }
+    updateDrivePlume(st, dt);
+    updateDriveShadow(st, dt);
+    updateDriveCamera(st, dt, world.track);
 
     events.onDriveTelemetry?.({
       mode: 'spa',
@@ -929,7 +949,7 @@ export async function createViewer(container, parts, events) {
 
     audio.updateEngine({
       rpm: st.rpm,
-      throttle: st.speedKmh > 12 ? 0.8 : 0.25,
+      throttle: st.throttle,
       surface: st.surface,
       speedKmh: st.speedKmh,
       shiftFlash: st.shiftFlash,
@@ -943,75 +963,9 @@ export async function createViewer(container, parts, events) {
     applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
     tireMarks.update(st.wheels, st.brakeSlip, streetIsPaved);
 
-    const sinY = Math.sin(st.yaw);
-    const cosY = Math.cos(st.yaw);
-    if (st.slipIntensity > 0.22 && st.speedKmh > 12) {
-      for (const side of [-0.036, 0.036]) {
-        const wx = st.x - sinY * 0.068 - cosY * side;
-        const wz = st.z - cosY * 0.068 + sinY * side;
-        tirePlume.emit(
-          wx,
-          0.012,
-          wz,
-          -sinY * 0.22 + (Math.random() - 0.5) * 0.1,
-          0.07 + Math.random() * 0.06,
-          -cosY * 0.22 + (Math.random() - 0.5) * 0.1,
-          0.3 + Math.random() * 0.15,
-        );
-      }
-      tirePlume.step(dt, 0.42, 0xe4e8ec);
-    } else {
-      tirePlume.step(dt, 0.42);
-    }
-
-    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
-      driveShadowPrimed = true;
-      key.target.position.set(st.x, 0, st.z);
-      key.target.updateMatrixWorld();
-      key.position.set(st.x + targetLightPos.x, targetLightPos.y, st.z + targetLightPos.z);
-      renderer.shadowMap.needsUpdate = true;
-    }
-
-    const speedRatio = Math.min(1, st.speedKmh / STREET_MAX_SPEED_KMH);
-
-    if (firstPerson) {
-      carRig.updateMatrixWorld(true);
-      fpvEye.set(0, 0.0345, 0.018).applyMatrix4(carRig.matrixWorld);
-      fpvTarget.set(-st.steerAngle * 0.04, 0.032, 0.75).applyMatrix4(carRig.matrixWorld);
-      fpvUp.set(0, 1, 0).applyQuaternion(carRig.quaternion);
-
-      camera.position.copy(fpvEye);
-      controls.target.copy(fpvTarget);
-      camera.up.copy(fpvUp);
-      camera.fov = damp(camera.fov, 60 + speedRatio * 14, 9, dt);
-      camera.near = 0.004;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    } else {
-      const backDist = 0.40 + speedRatio * 0.08;
-      const height = 0.15;
-
-      driveCamPos.set(
-        st.x - sinY * backDist - cosY * st.steerAngle * 0.045,
-        height,
-        st.z - cosY * backDist + sinY * st.steerAngle * 0.045,
-      );
-      driveCamTarget.set(
-        st.x + sinY * (0.28 + speedRatio * 0.24) - cosY * st.steerAngle * 0.03,
-        0.052,
-        st.z + cosY * (0.28 + speedRatio * 0.24) + sinY * st.steerAngle * 0.03,
-      );
-
-      if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
-      else camera.position.lerp(driveCamPos, 1 - Math.exp(-12 * dt));
-      if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
-      else controls.target.lerp(driveCamTarget, 1 - Math.exp(-15 * dt));
-      camera.up.set(0, 1, 0);
-      camera.fov = damp(camera.fov, 46 + speedRatio * 10, 7, dt);
-      camera.near = 0.01;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    }
+    updateDrivePlume(st, dt);
+    updateDriveShadow(st, dt);
+    updateDriveCamera(st, dt);
 
     events.onDriveTelemetry?.({
       mode: 'street',
@@ -1205,7 +1159,7 @@ export async function createViewer(container, parts, events) {
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, driveMode ? 1.5 : 2));
+    setPixelRatio();
     renderer.setSize(width, height, false);
     fire.resize(width, height);
     const wasPortrait = camera.aspect < 0.9;
@@ -1267,6 +1221,8 @@ export async function createViewer(container, parts, events) {
 
   function resetCarRig() {
     driveShadowPrimed = false;
+    driveView.ready = false;
+    plumeDelay = 0;
     carRig.position.set(0, 0, 0);
     carRig.rotation.set(0, 0, 0);
     applyWheelTransform(0, 0);
@@ -1412,14 +1368,9 @@ export async function createViewer(container, parts, events) {
       cameraFlight = null;
       framingGoal = null;
 
-      if (firstPerson) {
-        explodeTarget = 0;
-        explodeActive = false;
-        pose.set(0);
-      } else {
-        explodeTarget = 0;
-        explodeActive = true;
-      }
+      explodeTarget = explodeSpring.value = explodeSpring.velocity = 0;
+      explodeActive = false;
+      pose.set(0);
       resetCarRig();
       prevLightsLit = 0;
       prevDrivePhase = '';
@@ -1430,9 +1381,9 @@ export async function createViewer(container, parts, events) {
         spaEngine = createRaceEngine(world.track, wheelLayout);
         streetEngine = null;
         syncHelmetVisibility();
-        // 驾驶期隐藏 88 个地图铭牌省 Draw Call，并限制 DPR<=1.5 保满帧丝滑
+        // Driving uses a lower pixel budget than the model viewer.
         if (world.legendGroup) world.legendGroup.visible = false;
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        setPixelRatio();
         audio.startEngine();
         invalidate();
         return true;
@@ -1444,7 +1395,7 @@ export async function createViewer(container, parts, events) {
         spaEngine = null;
         streetEngine = createFreeDriveEngine(world.drive, wheelLayout);
         syncHelmetVisibility();
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        setPixelRatio();
         audio.startEngine();
         invalidate();
         return true;
@@ -1480,7 +1431,7 @@ export async function createViewer(container, parts, events) {
       camera.near = 0.01;
       camera.updateProjectionMatrix();
       if (world?.legendGroup) world.legendGroup.visible = true;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      setPixelRatio();
       resetCarRig();
       controls.enabled = true;
       explodeTarget = driveSavedExplode;
@@ -1496,6 +1447,7 @@ export async function createViewer(container, parts, events) {
     },
     setFirstPerson(enabled) {
       firstPerson = Boolean(enabled);
+      driveView.ready = false;
       syncHelmetVisibility();
       if (firstPerson && driveMode) {
         explodeTarget = 0;

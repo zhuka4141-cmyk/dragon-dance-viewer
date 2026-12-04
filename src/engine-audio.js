@@ -152,20 +152,20 @@ export function createEngineAudio() {
     const cutoff = 420 + rpmNorm * 2100 + throttle * 680 + (downshiftBlip > 0.01 ? 520 : 0);
     engineFilter.frequency.setTargetAtTime(cutoff, now, 0.035);
 
-    const shiftDip = shiftFlash > 0.02 ? 0.52 : 1;
-    const vol = (0.12 + throttle * 0.21 + rpmNorm * 0.14 + (downshiftBlip > 0.01 ? 0.08 : 0)) * shiftDip;
+    const shiftDip = shiftFlash > 0.02 ? 0.72 : 1;
+    const vol = (0.085 + throttle * 0.16 + rpmNorm * 0.095 + (downshiftBlip > 0.01 ? 0.04 : 0)) * shiftDip;
     engineGain.gain.setTargetAtTime(vol, now, 0.035);
 
     oscTurbo.frequency.setTargetAtTime(1100 + rpmNorm * 2600, now, 0.05);
     turboGain.gain.setTargetAtTime(0.004 + throttle * rpmNorm * 0.028, now, 0.05);
 
-    const kerbVol = surface === 'kerb' && speedKmh > 15 ? 0.16 : surface === 'offtrack' && speedKmh > 10 ? 0.12 : 0.0001;
+    const kerbVol = surface === 'kerb' && speedKmh > 15 ? 0.10 : surface === 'offtrack' && speedKmh > 10 ? 0.075 : 0.0001;
     kerbGain.gain.setTargetAtTime(kerbVol, now, 0.035);
     kerbOsc.frequency.setTargetAtTime(surface === 'kerb' ? 34 + speedKmh * 0.24 : 24, now, 0.05);
 
     const tireVol = surface === 'offtrack'
-      ? Math.min(0.18, (speedKmh / 140) * 0.16)
-      : Math.min(0.18, slipIntensity * 0.17);
+      ? Math.min(0.11, (speedKmh / 140) * 0.10)
+      : slipIntensity * 0.09;
     tireFilter.frequency.setTargetAtTime(surface === 'offtrack' ? 680 : 1250 + slipIntensity * 520, now, 0.04);
     tireGain.gain.setTargetAtTime(Math.max(0.0001, tireVol), now, 0.04);
 

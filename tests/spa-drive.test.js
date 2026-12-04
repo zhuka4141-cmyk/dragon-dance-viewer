@@ -53,7 +53,7 @@ test('race engine respects F1 countdown, eases into the limiter and caps the act
   let elapsed = 0;
   let t100 = null;
   let t180 = null;
-  let t240 = null;
+  let t215 = null;
   for (let i = 0; i < 1200; i++) {
     const proj = track.project(engine.state.x, engine.state.z, engine.state.trackIndex);
     const tangentYaw = Math.atan2(proj.tx, proj.tz);
@@ -68,15 +68,16 @@ test('race engine respects F1 countdown, eases into the limiter and caps the act
     assert.ok(Math.hypot(vx, vy) * 3.6 * SPA_SCALE <= MAX_SPEED_KMH + 1e-9);
     if (t100 === null && speedKmh >= 100) t100 = elapsed;
     if (t180 === null && speedKmh >= 180) t180 = elapsed;
-    if (t240 === null && speedKmh >= 240) t240 = elapsed;
+    if (t215 === null && speedKmh >= 215) t215 = elapsed;
   }
-  assert.ok(engine.state.speedKmh > 243, `expected the car to come close to its limiter, got ${engine.state.speedKmh}`);
+  assert.ok(engine.state.speedKmh > MAX_SPEED_KMH - 12,
+    `expected the car to come close to its limiter, got ${engine.state.speedKmh}`);
   assert.equal(engine.state.gear, 8);
-  assert.ok(t100 !== null && t180 !== null && t240 !== null);
+  assert.ok(t100 !== null && t180 !== null && t215 !== null);
 
   const accBand1 = 100 / t100;
   const accBand2 = 80 / (t180 - t100);
-  const accBand3 = 60 / (t240 - t180);
+  const accBand3 = 35 / (t215 - t180);
   assert.ok(
     accBand1 > accBand2 && accBand2 > accBand3 && accBand3 > 0,
     `expected diminishing acceleration bands: ${accBand1.toFixed(1)} > ${accBand2.toFixed(1)} > ${accBand3.toFixed(1)}`,
@@ -265,4 +266,24 @@ test('hard braking compresses the front suspension and draws grounded tire marks
   assert.equal(geometry.drawRange.count, count);
   marks.reset();
   assert.equal(geometry.drawRange.count, 0);
+});
+
+test('Spa braking remains at a standstill until a new brake press selects reverse', () => {
+  const engine = createRaceEngine(makeOvalTrack(80, 320, 0));
+  while (engine.state.phase === 'countdown') engine.step(1 / 60);
+  engine.setInput({ throttle: 1 });
+  for (let i = 0; i < 70; i++) engine.step(1 / 60);
+  assert.ok(engine.state.vx > 1);
+
+  engine.setInput({ brake: 1 });
+  for (let i = 0; i < 180; i++) {
+    engine.step(1 / 60);
+    assert.ok(engine.state.vx >= 0);
+  }
+  assert.equal(engine.state.speedKmh, 0);
+  engine.setInput({});
+  engine.step(1 / 60);
+  engine.setInput({ brake: 1 });
+  for (let i = 0; i < 60; i++) engine.step(1 / 60);
+  assert.equal(engine.state.gear, -1);
 });

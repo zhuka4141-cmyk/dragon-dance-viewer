@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { dragSteering } from '../src/drive-controls.js';
 import { createFreeDriveEngine } from '../src/free-drive.js';
 import { toSceneStreets } from '../src/worlds/tai-hang-layout.js';
 
@@ -51,4 +52,41 @@ test('holding brake from standstill engages reverse gear', () => {
   for (let i = 0; i < 90; i++) engine.step(1 / 60);
   assert.ok(engine.state.z < 0, `expected z < 0 in reverse, got ${engine.state.z}`);
   assert.equal(engine.state.gear, -1);
+});
+
+test('street braking stays stopped until the player releases and presses again', () => {
+  const engine = createFreeDriveEngine({ streets });
+  engine.setInput({ throttle: 1 });
+  for (let i = 0; i < 90; i++) engine.step(1 / 60);
+  assert.ok(engine.state.speedKmh > 40);
+
+  const brakePoint = engine.state.z;
+  engine.setInput({ brake: 1 });
+  for (let i = 0; i < 180; i++) {
+    engine.step(1 / 60);
+    assert.ok(engine.state.vx >= 0);
+  }
+  assert.equal(engine.state.speedKmh, 0);
+  assert.ok(engine.state.z > brakePoint);
+  const stop = engine.state.z;
+
+  engine.setInput({});
+  engine.step(1 / 60);
+  engine.setInput({ brake: 1 });
+  for (let i = 0; i < 60; i++) engine.step(1 / 60);
+  assert.ok(engine.state.z < stop);
+  assert.equal(engine.state.gear, -1);
+});
+
+test('touch steering has a small dead zone and rises smoothly to full lock', () => {
+  assert.equal(dragSteering(2, 46), 0);
+  assert.equal(dragSteering(60, 46), 1);
+  assert.equal(dragSteering(-60, 46), -1);
+  let previous = 0;
+  for (let x = 3; x <= 46; x++) {
+    const steering = dragSteering(x, 46);
+    assert.equal(dragSteering(-x, 46), -steering);
+    assert.ok(steering > previous && steering - previous < 0.04);
+    previous = steering;
+  }
 });

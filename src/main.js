@@ -3,6 +3,7 @@ import './tai-hang-play.css';
 import { descriptions } from './parts.js';
 import { initScenePicker } from './backgrounds.js';
 import { clampDt, damp } from './motion.js';
+import { dragSteering } from './drive-controls.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
@@ -39,10 +40,7 @@ const stillB = document.getElementById('still-next');
 const startLightsEl = document.getElementById('start-lights');
 const startLightLamps = [...startLightsEl.querySelectorAll('.light-lamp')];
 const hudSpeed = document.getElementById('hud-speed');
-const hudSpeedUnit = document.getElementById('hud-speed-unit');
-const hudGearBlock = document.getElementById('hud-gear-block');
 const hudGear = document.getElementById('hud-gear');
-const hudRpmWrap = document.getElementById('hud-rpm-wrap');
 const hudRpmFill = document.getElementById('hud-rpm-fill');
 const hudTimeLabel = document.getElementById('hud-time-label');
 const hudTime = document.getElementById('hud-time');
@@ -436,7 +434,7 @@ const driveInput = {
   wheelActive: false,
   wheelPointerId: null,
   wheelStartX: 0,
-  wheelStartAngle: 0,
+  wheelRange: 0,
   wheelSteer: 0,
   gasPointerId: null,
   brakePointerId: null,
@@ -454,42 +452,22 @@ function syncDriveControls() {
   viewer.setDriveInput({ steer, throttle, brake });
 }
 
-// 交互式 F1 蝴蝶方向盘（同时支持手指左右滑与绕盘心旋拧，极度跟手）
+// Keep the thumb's travel independent of the animated steering wheel.
 wheelPad.addEventListener('pointerdown', (event) => {
   if (driveInput.wheelActive) return;
   driveInput.wheelActive = true;
   driveInput.wheelPointerId = event.pointerId;
   wheelPad.setPointerCapture(event.pointerId);
-  const rect = steeringWheelEl.getBoundingClientRect();
-  driveInput.wheelStartX = event.clientX;
-  driveInput.wheelStartAngle = Math.atan2(
-    event.clientY - (rect.top + rect.height * 0.5),
-    event.clientX - (rect.left + rect.width * 0.5),
-  );
-  // 点击左右边缘时立即给轻微响应
-  const relX = (event.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.5);
-  if (Math.abs(relX) > 0.25) {
-    driveInput.wheelSteer = Math.max(-1, Math.min(1, relX * 0.7));
-    syncDriveControls();
-  }
+  const rect = wheelPad.getBoundingClientRect();
+  const offset = event.clientX - (rect.left + rect.width / 2);
+  driveInput.wheelStartX = event.clientX - 0.42 * offset;
+  driveInput.wheelRange = Math.max(44, steeringWheelEl.offsetWidth * 0.57);
+  driveInput.wheelSteer = dragSteering(event.clientX - driveInput.wheelStartX, driveInput.wheelRange);
+  syncDriveControls();
 });
 wheelPad.addEventListener('pointermove', (event) => {
   if (!driveInput.wheelActive || event.pointerId !== driveInput.wheelPointerId) return;
-  const rect = steeringWheelEl.getBoundingClientRect();
-  const cx = rect.left + rect.width * 0.5;
-  const cy = rect.top + rect.height * 0.5;
-  const dx = event.clientX - driveInput.wheelStartX;
-  const distFromCenter = Math.hypot(event.clientX - cx, event.clientY - cy);
-  let steer = dx / (rect.width * 0.45);
-  if (distFromCenter > 22) {
-    const curAngle = Math.atan2(event.clientY - cy, event.clientX - cx);
-    let delta = curAngle - driveInput.wheelStartAngle;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    // 融合圆周旋转与水平滑动，顺手自然
-    steer = steer * 0.55 + (delta / 1.45) * 0.65;
-  }
-  driveInput.wheelSteer = Math.max(-1, Math.min(1, steer));
+  driveInput.wheelSteer = dragSteering(event.clientX - driveInput.wheelStartX, driveInput.wheelRange);
   syncDriveControls();
 });
 function releaseWheel(event) {
@@ -524,6 +502,14 @@ function bindPedal(el, keyName, pointerKey) {
 }
 bindPedal(pedalGas, 'touchGas', 'gasPointerId');
 bindPedal(pedalBrake, 'touchBrake', 'brakePointerId');
+
+function clearDriveInput() {
+  driveInput.keyLeft = driveInput.keyRight = driveInput.keyGas = driveInput.keyBrake = false;
+  driveInput.touchGas = driveInput.touchBrake = driveInput.wheelActive = false;
+  driveInput.wheelPointerId = driveInput.gasPointerId = driveInput.brakePointerId = null;
+  driveInput.wheelSteer = 0;
+  syncDriveControls();
+}
 
 function formatLapTime(sec) {
   const safe = Math.max(0, sec || 0);
@@ -677,71 +663,51 @@ async function handleScoreSubmit({ inputEl, buttonEl, statusEl, metrics }) {
 }
 
 function updateDriveTelemetry(data) {
-  if (data.mode === 'spa') {
-    const showLights = data.phase === 'countdown';
-    startLightsEl.classList.toggle('is-visible', showLights);
-    startLightLamps.forEach((lamp, i) => lamp.classList.toggle('is-lit', showLights && i < data.lightsLit));
+  const isSpa = data.mode === 'spa';
+  const showLights = isSpa && data.phase === 'countdown';
+  startLightsEl.classList.toggle('is-visible', showLights);
+  if (showLights) startLightLamps.forEach((lamp, i) => lamp.classList.toggle('is-lit', i < data.lightsLit));
 
-    hudSpeed.textContent = String(Math.round(data.speedKmh));
-    hudSpeedUnit.textContent = 'km/h';
-    hudGearBlock.hidden = false;
-    hudRpmWrap.hidden = false;
-    hudProgressWrap.hidden = false;
-    const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
+  const speedText = String(Math.round(data.speedKmh));
+  if (hudSpeed.textContent !== speedText) hudSpeed.textContent = speedText;
+  const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
+  if (hudGear.textContent !== gearText) {
     hudGear.textContent = gearText;
     wheelGearEl.textContent = gearText;
-    hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
-    hudTimeLabel.textContent = 'SPA · 1 LAP';
-    hudTime.textContent = formatLapTime(data.lapTime);
+  }
+  hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
+  const timeLabel = isSpa ? 'SPA · 1 LAP' : data.streetName || 'TAI HANG';
+  if (hudTimeLabel.textContent !== timeLabel) hudTimeLabel.textContent = timeLabel;
+  const timeText = formatLapTime(isSpa ? data.lapTime : data.elapsed);
+  if (hudTime.textContent !== timeText) hudTime.textContent = timeText;
+  steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
+  hudProgressWrap.hidden = !isSpa;
+  if (isSpa) {
     hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.progress)).toFixed(4)})`;
-
-    // 方向盘与实际转向角高帧率同步旋转
-    steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
-
-    if (data.phase === 'finished') {
-      const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
-      if (!spaFinishHandled) {
-        spaFinishHandled = true;
-        latestSpaMetrics = {
-          timeMs: Math.round(data.lapTime * 1000),
-          maxSpeedKmh: Number(data.maxSpeedKmh.toFixed(2)),
-          avgSpeedKmh: Math.round(avgKmh),
-        };
-        finishLapTime.textContent = formatLapTime(data.lapTime);
-        finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
-        finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
-        if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
-        spaSubmitScoreBtn.disabled = false;
-        spaSubmitScoreBtn.textContent = '上传成绩';
-        setStatusMsg(spaSubmitStatus, '');
-      }
-      driveFinishEl.classList.add('is-visible');
-      driveFinishEl.setAttribute('aria-hidden', 'false');
-    } else {
-      spaFinishHandled = false;
-      driveFinishEl.classList.remove('is-visible');
-      driveFinishEl.setAttribute('aria-hidden', 'true');
-    }
-    return;
   }
 
-  if (data.mode === 'street') {
-    startLightsEl.classList.remove('is-visible');
-    hudSpeed.textContent = String(Math.round(data.speedKmh));
-    hudSpeedUnit.textContent = 'km/h';
-    hudGearBlock.hidden = false;
-    hudRpmWrap.hidden = false;
-    hudProgressWrap.hidden = true;
-    const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
-    hudGear.textContent = gearText;
-    wheelGearEl.textContent = gearText;
-    hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
-    hudTimeLabel.textContent = data.streetName || 'TAI HANG';
-    hudTime.textContent = formatLapTime(data.elapsed);
-    steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
+  const finished = isSpa && data.phase === 'finished';
+  if (finished && !spaFinishHandled) {
+    spaFinishHandled = true;
+    const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
+    latestSpaMetrics = {
+      timeMs: Math.round(data.lapTime * 1000),
+      maxSpeedKmh: Number(data.maxSpeedKmh.toFixed(2)),
+      avgSpeedKmh: Math.round(avgKmh),
+    };
+    finishLapTime.textContent = timeText;
+    finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
+    finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
+    if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
+    spaSubmitScoreBtn.disabled = false;
+    spaSubmitScoreBtn.textContent = '上传成绩';
+    setStatusMsg(spaSubmitStatus, '');
+    driveFinishEl.classList.add('is-visible');
+    driveFinishEl.setAttribute('aria-hidden', 'false');
+  } else if (!finished && (spaFinishHandled || driveFinishEl.getAttribute('aria-hidden') === 'false')) {
+    spaFinishHandled = false;
     driveFinishEl.classList.remove('is-visible');
     driveFinishEl.setAttribute('aria-hidden', 'true');
-    return;
   }
 }
 
@@ -775,11 +741,7 @@ async function enterDriveMode() {
 
 function exitDriveMode() {
   if (!viewer || !viewer.getDriveMode()) return;
-  driveInput.keyLeft = driveInput.keyRight = driveInput.keyGas = driveInput.keyBrake = false;
-  driveInput.touchGas = driveInput.touchBrake = driveInput.wheelActive = false;
-  driveInput.wheelSteer = 0;
-  pedalGas.classList.remove('is-pressed');
-  pedalBrake.classList.remove('is-pressed');
+  clearDriveInput();
   resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
@@ -917,9 +879,8 @@ window.addEventListener('keyup', (event) => {
 
 window.addEventListener('blur', () => {
   roamKeys.w = roamKeys.a = roamKeys.s = roamKeys.d = false;
-  driveInput.keyLeft = driveInput.keyRight = driveInput.keyGas = driveInput.keyBrake = false;
   pushRoamInput();
-  syncDriveControls();
+  clearDriveInput();
 });
 
 // ===== 无 WebGL 回退（保留静帧交叉淡变与拆装切换） =====

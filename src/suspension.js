@@ -2,12 +2,12 @@ export const SCALE = 24;
 export const GRAVITY = 9.81 / SCALE;
 
 const SPRING = 37;
-const DAMPER = 0.58;
+const DAMPER = 0.74;
 const MAX_DROOP = 0.008;
-const MAX_BUMP = 0.009;
+const MAX_BUMP = 0.0075;
 const PITCH_INERTIA = 0.0025;
 const ROLL_INERTIA = 0.00075;
-const CG_HEIGHT = 0.024;
+const CG_HEIGHT = 0.020;
 
 const DEFAULT_WHEELS = [
   { x: 0.036, z: 0.0725 }, { x: -0.036, z: 0.0725 },
@@ -89,8 +89,9 @@ export function createSuspension(layout = DEFAULT_WHEELS) {
       const separation = gap(wheel, state);
       const gapRate = verticalSpeed - pitchRate * wheel.z + rollRate * wheel.x
         - (wheel.groundY - previousY) / dt;
+      const dampingRate = Math.max(-0.48, Math.min(0.48, gapRate));
       wheel.load = separation < MAX_DROOP
-        ? Math.max(0, wheel.staticLoad - SPRING * separation - DAMPER * gapRate)
+        ? Math.max(0, wheel.staticLoad - SPRING * separation - DAMPER * dampingRate)
         : 0;
       load += wheel.load;
       pitchTorque -= wheel.z * wheel.load;
