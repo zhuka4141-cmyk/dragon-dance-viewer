@@ -1,6 +1,6 @@
 import { clampDt, damp } from './motion.js';
-import { createPedals, STOPPED_SPEED } from './drive-controls.js';
-import { brakingSlip, createSuspension, flatRoad, SCALE } from './suspension.js';
+import { brakingSlip, createPedals, STOPPED_SPEED } from './drive-controls.js';
+import { createRoadContacts, SCALE } from './road-contact.js';
 
 export const STREET_MAX_SPEED_KMH = 78;
 
@@ -76,7 +76,7 @@ export function createFreeDriveEngine({
   const vRevMax = 25 / 3.6 / SCALE;
   const input = { steer: 0, throttle: 0, brake: 0 };
   const pedals = createPedals();
-  const suspension = createSuspension(wheelLayout);
+  const roadContacts = createRoadContacts(wheelLayout);
 
   const state = {
     phase: 'driving',
@@ -86,7 +86,7 @@ export function createFreeDriveEngine({
     yaw: spawn.yaw,
     pitch: 0,
     roll: 0,
-    wheels: suspension.wheels,
+    wheels: roadContacts.wheels,
     vx: 0,
     speedMps: 0,
     speedKmh: 0,
@@ -131,7 +131,7 @@ export function createFreeDriveEngine({
     state.bump = 0;
     state.streetName = pointInStreets(spawn.x, spawn.z, streets)?.name ?? streets[0]?.name ?? '';
     pedals.reset();
-    suspension.reset(state, flatRoad);
+    roadContacts.updateWheelPositions(state);
   }
 
   reset();
@@ -160,8 +160,7 @@ export function createFreeDriveEngine({
       remaining -= h;
 
       // 1. 纵向加速、制动、滑行阻力与静止倒车
-      const v0 = state.vx;
-      let v = v0;
+      let v = state.vx;
       const { throttle, brake, reverse } = pedals.step(input.throttle, input.brake, v, h);
       state.throttle = throttle;
       if (brake > 0.025) {
@@ -181,7 +180,6 @@ export function createFreeDriveEngine({
       } else {
         v = 0;
       }
-      const longAcc = (v - v0) / h;
 
       // 2. 速度敏感转向与转向后越界校验
       state.steerAngle = damp(state.steerAngle, input.steer, input.steer ? 8 : 12, h);
@@ -220,11 +218,11 @@ export function createFreeDriveEngine({
       }
       state.vx = v;
       latAcc = -v * dyaw / h;
-      suspension.step(state, flatRoad, longAcc, latAcc, 0, h);
       state.brakeSlip = brakingSlip(Math.min(brake, input.brake), v);
       state.wheelSpin += (v * (1 - 0.7 * state.brakeSlip) / WHEEL_RADIUS) * h;
     }
 
+    roadContacts.updateWheelPositions(state);
     state.speedMps = Math.abs(state.vx);
     state.speedKmh = Math.min(maxSpeedKmh, state.speedMps * 3.6 * SCALE);
     if (state.speedKmh > state.maxSpeedKmh) state.maxSpeedKmh = state.speedKmh;

@@ -32,8 +32,8 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('race engine respects F1 countdown, eases into the limiter and caps the actual vehicle speed', () => {
-  const track = makeOvalTrack(46.44, 400); // ~291.8m 近似 1:24 斯帕长度
+test('race engine respects F1 countdown and reaches 400 km/h without exceeding the cap', () => {
+  const track = makeOvalTrack(120, 1200, 0);
   const engine = createRaceEngine(track);
   engine.reset();
   assert.equal(engine.state.phase, 'countdown');
@@ -53,8 +53,8 @@ test('race engine respects F1 countdown, eases into the limiter and caps the act
   let elapsed = 0;
   let t100 = null;
   let t180 = null;
-  let t215 = null;
-  for (let i = 0; i < 1200; i++) {
+  let t390 = null;
+  for (let i = 0; i < 1800; i++) {
     const proj = track.project(engine.state.x, engine.state.z, engine.state.trackIndex);
     const tangentYaw = Math.atan2(proj.tx, proj.tz);
     let diff = tangentYaw - engine.state.yaw;
@@ -68,23 +68,22 @@ test('race engine respects F1 countdown, eases into the limiter and caps the act
     assert.ok(Math.hypot(vx, vy) * 3.6 * SPA_SCALE <= MAX_SPEED_KMH + 1e-9);
     if (t100 === null && speedKmh >= 100) t100 = elapsed;
     if (t180 === null && speedKmh >= 180) t180 = elapsed;
-    if (t215 === null && speedKmh >= 215) t215 = elapsed;
+    if (t390 === null && speedKmh >= 390) t390 = elapsed;
   }
-  assert.ok(engine.state.speedKmh > MAX_SPEED_KMH - 12,
-    `expected the car to come close to its limiter, got ${engine.state.speedKmh}`);
+  assert.equal(engine.state.speedKmh, 400);
   assert.equal(engine.state.gear, 8);
-  assert.ok(t100 !== null && t180 !== null && t215 !== null);
+  assert.ok(t100 !== null && t180 !== null && t390 !== null);
 
   const accBand1 = 100 / t100;
   const accBand2 = 80 / (t180 - t100);
-  const accBand3 = 35 / (t215 - t180);
+  const accBand3 = 210 / (t390 - t180);
   assert.ok(
     accBand1 > accBand2 && accBand2 > accBand3 && accBand3 > 0,
     `expected diminishing acceleration bands: ${accBand1.toFixed(1)} > ${accBand2.toFixed(1)} > ${accBand3.toFixed(1)}`,
   );
 });
 
-test('parked idle on sloped track holds position with zero micro-creep or suspension jitter', () => {
+test('parked idle on sloped track holds position and road alignment', () => {
   const slopedPoints = [];
   for (let i = 0; i <= 240; i++) {
     const angle = (i / 240) * Math.PI * 2;
@@ -155,23 +154,18 @@ test('steering turns car, barriers prevent leaving corridor, and one full lap fi
   assert.equal(engine.state.progress, 1);
 });
 
-test('realistic steering updates front wheel steer angle and induces weight-transfer pitch & roll', () => {
-  const track = makeOvalTrack(35, 300);
+test('steering updates front wheel angle while the chassis stays level on flat asphalt', () => {
+  const track = makeOvalTrack(35, 300, 0);
   const engine = createRaceEngine(track);
   engine.reset();
   for (let i = 0; i < 120 && engine.state.phase === 'countdown'; i++) engine.step(0.05);
 
-  // 加速并向右转向，验证前轮偏转角为负（Three.js 顺时针）且车身产生侧倾
   engine.setInput({ throttle: 1, brake: 0, steer: 0.7 });
+  const startYaw = engine.state.yaw;
   for (let i = 0; i < 90; i++) engine.step(1 / 60);
   assert.ok(engine.state.frontSteerRad < -0.05, `expected right steer < -0.05, got ${engine.state.frontSteerRad}`);
-  assert.ok(Math.abs(engine.state.roll) > 0.005, `expected noticeable roll, got ${engine.state.roll}`);
-
-  // 急刹车验证重心前移产生点头俯仰变化
-  const accelPitch = engine.state.pitch;
-  engine.setInput({ throttle: 0, brake: 1, steer: 0 });
-  for (let i = 0; i < 20; i++) engine.step(1 / 60);
-  assert.ok(engine.state.pitch > accelPitch + 0.01, `braking dive pitch ${engine.state.pitch} should exceed accel pitch ${accelPitch}`);
+  assert.ok(Math.abs(engine.state.yaw - startYaw) > 0.05);
+  assert.ok(Math.abs(engine.state.pitch) < 1e-8 && Math.abs(engine.state.roll) < 1e-8);
 });
 
 test('attachRoadProfile bakes banked surface heights for O(1) zero-raycast queries', () => {
@@ -231,7 +225,7 @@ test('wall collision slides smoothly and allows steering or reversing off the ba
   assert.ok(engine.state.vx < -0.1, `expected reverse velocity, got vx=${engine.state.vx.toFixed(3)}`);
 });
 
-test('hard braking compresses the front suspension and draws grounded tire marks that stay on the asphalt', () => {
+test('hard braking keeps the rigid chassis level and draws grounded tire marks that stay on the asphalt', () => {
   const layout = [0.0725, -0.0725].flatMap((z) =>
     [0.036, -0.036].map((x) => ({ x, z, width: 0.014 })));
   const engine = createRaceEngine(makeOvalTrack(80, 320, 0), layout);
@@ -252,7 +246,8 @@ test('hard braking compresses the front suspension and draws grounded tire marks
     const state = engine.step(1 / 60);
     marks.update(state.wheels, state.brakeSlip, isPaved);
   }
-  assert.ok(engine.state.wheels[0].travel > engine.state.wheels[2].travel + 0.002);
+  assert.ok(Math.abs(engine.state.pitch) < 1e-8 && Math.abs(engine.state.roll) < 1e-8);
+  assert.ok(engine.state.wheels.every((wheel) => wheel.grounded && !Object.hasOwn(wheel, 'travel')));
   const count = geometry.drawRange.count;
   assert.ok(count > 0);
 

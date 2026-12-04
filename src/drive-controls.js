@@ -2,6 +2,11 @@ import { damp } from './motion.js';
 
 export const STOPPED_SPEED = 0.016;
 
+export function brakingSlip(brake, forwardSpeed) {
+  const demand = Math.max(0, (brake - 0.32) / 0.68);
+  return demand * Math.min(1, Math.max(0, (forwardSpeed - 0.12) / 0.55));
+}
+
 // A held brake stops the car. A fresh press at a standstill selects reverse.
 export function createPedals() {
   const applied = { throttle: 0, brake: 0, reverse: false };

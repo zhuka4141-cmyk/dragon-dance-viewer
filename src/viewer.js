@@ -178,10 +178,9 @@ export async function createViewer(container, parts, events) {
     if (!m) continue;
     wheelBox.setFromObject(object);
     const centerWorld = wheelBox.getCenter(new THREE.Vector3());
-    wheelLayout.push({ id, x: centerWorld.x, z: centerWorld.z, width: wheelBox.max.x - wheelBox.min.x });
+    wheelLayout.push({ x: centerWorld.x, z: centerWorld.z, width: wheelBox.max.x - wheelBox.min.x });
     axlePivotByKey.set(`${m[1]}-${m[2]}`, model.worldToLocal(centerWorld));
   }
-  const wheelIndexByAxle = new Map(wheelLayout.map(({ id }, i) => [id.replace('-wheel-', '-'), i]));
 
   const wheelSpinners = mappings
     .filter(({ id }) => /^(front|rear)-(wheel|cap)-/.test(id))
@@ -203,7 +202,6 @@ export async function createViewer(container, parts, events) {
         homeQuat: object.quaternion.clone(),
         pivotRel,
         isFront: id.startsWith('front-'),
-        wheelIndex: wheelIndexByAxle.get(`${m[1]}-${m[2]}`),
       };
     });
 
@@ -214,8 +212,8 @@ export async function createViewer(container, parts, events) {
   const deltaQuat = new THREE.Quaternion();
   const wheelPivotVec = new THREE.Vector3();
 
-  function applyWheelTransform(spinRad, frontSteerRad = 0, wheels) {
-    for (const { object, home, homeQuat, pivotRel, isFront, wheelIndex } of wheelSpinners) {
+  function applyWheelTransform(spinRad, frontSteerRad = 0) {
+    for (const { object, home, homeQuat, pivotRel, isFront } of wheelSpinners) {
       const steer = isFront ? frontSteerRad : 0;
       qSpin.setFromAxisAngle(X_AXIS, spinRad);
       if (steer !== 0) {
@@ -228,7 +226,6 @@ export async function createViewer(container, parts, events) {
       object.quaternion.copy(deltaQuat).multiply(homeQuat);
       wheelPivotVec.copy(pivotRel).applyQuaternion(deltaQuat);
       object.position.copy(home).add(pivotRel).sub(wheelPivotVec);
-      object.position.y += wheels?.[wheelIndex]?.travel ?? 0;
     }
   }
 
@@ -933,7 +930,7 @@ export async function createViewer(container, parts, events) {
     carRig.position.set(st.x, carY, st.z);
     carRig.rotation.order = 'YXZ';
     carRig.rotation.set(st.pitch, st.yaw, st.roll);
-    applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
+    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
     tireMarks.update(st.wheels, st.brakeSlip, spaIsPaved);
 
     updateDrivePlume(st, dt);
@@ -973,7 +970,7 @@ export async function createViewer(container, parts, events) {
     carRig.position.set(st.x, st.y, st.z);
     carRig.rotation.order = 'YXZ';
     carRig.rotation.set(st.pitch, st.yaw, st.roll);
-    applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
+    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
     tireMarks.update(st.wheels, st.brakeSlip, streetIsPaved);
 
     updateDrivePlume(st, dt);

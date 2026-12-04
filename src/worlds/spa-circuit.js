@@ -175,7 +175,7 @@ function buildCurveData(data) {
   }
 
   // Sharpen the crest on the Kemmel approach to Les Combes.
-  // The same profile drives the visible road, terrain and suspension.
+  // The same profile drives the visible road, terrain and wheel contacts.
   const lesCombes = data.marks.les_combes;
   let distanceToCorner = 0;
   for (let i = lesCombes - 1; i >= 0 && distanceToCorner < 13; i--) {
