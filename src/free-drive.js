@@ -242,6 +242,9 @@ export function createFreeDriveEngine({
         }
       }
 
+      if (Math.abs(v) < 0.006 && input.throttle < 0.03 && input.brake < 0.03) {
+        v = 0;
+      }
       state.vx = v;
       state.wheelSpin += (v / WHEEL_RADIUS) * h;
     }
@@ -255,6 +258,12 @@ export function createFreeDriveEngine({
     const latAcc = state.vx * yawRate;
     state.pitch = damp(state.pitch, Math.max(-0.045, Math.min(0.045, -avgLongAcc * 0.012)), 12, dt);
     state.roll = damp(state.roll, Math.max(-0.06, Math.min(0.06, latAcc * 0.01)), 12, dt);
+    if (Math.abs(state.pitch) < 1e-4) state.pitch = 0;
+    if (Math.abs(state.roll) < 1e-4) state.roll = 0;
+    if (state.vx === 0 && input.throttle < 0.03 && input.brake < 0.03) {
+      state.bump = 0;
+      state.heave = 0;
+    }
     state.slipIntensity = Math.min(1, Math.max(0, (Math.abs(latAcc) - 1.8) * 0.28));
 
     const { gear, rpm } = computeStreetGearAndRpm(state.speedKmh, input.throttle, state.vx < -0.005);

@@ -1,0 +1,153 @@
+/* 大坑 1:24 自由驾驶控制复用 & 舞火龍节庆模式悬浮样式 */
+
+main:not(.is-driving) #drive-hud,
+main:not(.is-driving) #drive-hud * {
+  pointer-events: none !important;
+}
+
+main.is-driving[data-drive="street"] .spa-controls {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#festival-toggle {
+  min-width: 96px;
+}
+
+#festival-toggle.is-active {
+  background: linear-gradient(145deg, rgba(255, 134, 42, 0.94), rgba(196, 44, 18, 0.94));
+  border-color: rgba(255, 224, 168, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 210, 0.55),
+    0 0 18px rgba(255, 98, 30, 0.45),
+    0 10px 24px rgba(0, 0, 0, 0.36);
+}
+
+#festival-toggle.is-loading {
+  opacity: 0.86;
+  cursor: progress;
+}
+
+.festival-hud {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 5;
+  transform: translateX(-50%) translateY(18px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 198, 138, 0.34);
+  background: linear-gradient(155deg, rgba(28, 18, 16, 0.84), rgba(14, 12, 16, 0.9));
+  box-shadow: inset 0 1px 0 rgba(255, 220, 175, 0.28), 0 14px 36px rgba(0, 0, 0, 0.48);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: #fff6ea;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.festival-hud.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+main.is-driving .festival-hud {
+  display: none;
+}
+
+.festival-hud-info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.festival-hud-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffd59e;
+  letter-spacing: 0.02em;
+}
+
+.festival-hud-phase {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f4ebe2;
+}
+
+.festival-hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.festival-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff6ea;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.18s ease;
+}
+
+.festival-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.festival-btn:active {
+  transform: scale(0.95);
+}
+
+.festival-btn[aria-pressed="true"] {
+  background: linear-gradient(145deg, rgba(255, 112, 44, 0.88), rgba(210, 56, 20, 0.9));
+  border-color: rgba(255, 212, 162, 0.72);
+  color: #fff;
+}
+
+.festival-btn.is-stop {
+  border-color: rgba(255, 146, 130, 0.45);
+  color: #ffd9d2;
+}
+
+@media (max-width: 720px) {
+  #festival-toggle {
+    min-width: 82px;
+    padding: 0 10px;
+  }
+
+  .festival-hud {
+    border-radius: 20px;
+    padding: 9px 12px;
+    gap: 6px 10px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .festival-hud-info {
+    width: 100%;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .festival-hud-title {
+    font-size: 12px;
+  }
+
+  .festival-hud-phase {
+    font-size: 12px;
+  }
+}

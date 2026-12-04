@@ -169,7 +169,7 @@ export function createEngineAudio() {
     tireFilter.frequency.setTargetAtTime(surface === 'offtrack' ? 680 : 1250 + slipIntensity * 520, now, 0.04);
     tireGain.gain.setTargetAtTime(Math.max(0.0001, tireVol), now, 0.04);
 
-    const windVol = Math.pow(Math.min(1, speedKmh / 350), 2) * 0.16;
+    const windVol = Math.pow(Math.min(1, speedKmh / 380), 2) * 0.16;
     windGain.gain.setTargetAtTime(Math.max(0.0001, windVol), now, 0.06);
   }
 
@@ -214,36 +214,6 @@ export function createEngineAudio() {
     osc.stop(now + duration + 0.02);
   }
 
-  function playCo2Launch() {
-    const audio = ensureContext();
-    if (!audio) return;
-    const now = audio.currentTime;
-    const length = Math.floor(audio.sampleRate * 0.65);
-    const buffer = audio.createBuffer(1, length, audio.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.42));
-    }
-    const noise = audio.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = audio.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(2400, now);
-    filter.frequency.exponentialRampToValueAtTime(680, now + 0.55);
-    filter.Q.value = 1.4;
-
-    const gain = audio.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.75, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(master);
-    noise.start(now);
-  }
-
   function setMuted(next) {
     muted = Boolean(next);
     if (ctx && master) {
@@ -259,7 +229,6 @@ export function createEngineAudio() {
     updateEngine,
     stopEngine,
     playBeep,
-    playCo2Launch,
     setMuted,
   };
 }

@@ -7,13 +7,15 @@ import { createFireOutline } from './fire-outline.js';
 import { createCarPose } from './car-pose.js';
 import { createWorldLoader, getWorldEstimatedBytes } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
-import { MAX_SPEED_KMH, createDragRaceEngine, createRaceEngine } from './spa-drive.js';
+import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
+import { createFreeDriveEngine } from './free-drive.js';
+import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
 import { createSkyDome } from './spa-enhance.js';
 
 const DRAGON_ESTIMATED_BYTES = 18_350_000;
 
-/** 通用粒子尾迹系统（用于世界总决赛 CO₂ 白雾喷射与斯帕高侧滑/砂石轮胎烟尘）。 */
+/** 轮胎侧滑与砂石烟尘粒子尾迹系统。 */
 function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 } = {}) {
   const positions = new Float32Array(count * 3);
   const velocities = new Float32Array(count * 3);
@@ -106,6 +108,7 @@ export async function createViewer(container, parts, events) {
   const loadWorld = createWorldLoader(loader);
   let model;
   let mappings;
+  let helmetNode = null;
   try {
     reportProgress(0.08, '加载三维赛车模型');
     ({ scene: model } = await loader.loadAsync('./assets/dragon.glb', (progress) => {
@@ -114,6 +117,7 @@ export async function createViewer(container, parts, events) {
     }));
     reportProgress(0.8, '解析赛车部件与环境光照');
     const nodes = new Map(model.children.map((node) => [node.name, node]));
+    helmetNode = nodes.get('helmet') ?? null;
     mappings = parts.map(({ id, offset }) => {
       const object = nodes.get(id);
       if (!object) throw new Error(`Missing glTF part: ${id}`);
@@ -230,10 +234,10 @@ export async function createViewer(container, parts, events) {
   const targetSunColor = new THREE.Color(0xfff0d7);
   const targetLightPos = new THREE.Vector3(1, 3, 2);
   const fogState = { near: 24, far: 76, targetNear: 24, targetFar: 76, targetClouds: 0.36 };
+  const lightGoals = { hemi: 0.72, sun: 2.05, rim: 0.62, exposure: 1.06 };
   scene.background = skyColor;
   scene.fog = new THREE.Fog(skyColor, fogState.near, fogState.far);
 
-  const co2Plume = createPlumeSystem(scene, { color: 0xeef6ff, size: 0.025, count: 80 });
   const tirePlume = createPlumeSystem(scene, { color: 0xd8dce0, size: 0.026, count: 60 });
   const audio = createEngineAudio();
 
@@ -250,16 +254,31 @@ export async function createViewer(container, parts, events) {
   const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
   let driveMode = null;
+  let firstPerson = false;
   let spaEngine = null;
-  let dragEngine = null;
-  let dragFinishFocusDelay = 0;
-  let dragFocusedScreen = false;
+  let streetEngine = null;
+  let festivalOn = false;
+  let festivalFollow = false;
+  let bloom = null;
+  const festivalFocus = new THREE.Vector3();
+  const lastFestivalFocus = new THREE.Vector3();
+  const focusDelta = new THREE.Vector3();
+  let driveShadowPrimed = false;
   let prevLightsLit = 0;
   let prevDrivePhase = '';
+
+  function syncHelmetVisibility() {
+    if (helmetNode) {
+      helmetNode.visible = !(Boolean(driveMode) && firstPerson);
+    }
+  }
   let driveSavedOverview = false;
   let driveSavedExplode = 1;
   const driveCamPos = new THREE.Vector3();
   const driveCamTarget = new THREE.Vector3();
+  const fpvEye = new THREE.Vector3();
+  const fpvTarget = new THREE.Vector3();
+  const fpvUp = new THREE.Vector3();
 
   const ids = new Map(mappings.map(({ object, id }) => [object, id]));
   const indexById = new Map(mappings.map(({ id }, idx) => [id, idx]));
@@ -273,17 +292,40 @@ export async function createViewer(container, parts, events) {
   const tempVec = new THREE.Vector3();
   const prevCamPos = new THREE.Vector3();
   const prevTarget = new THREE.Vector3();
+  const unclippedCamPos = new THREE.Vector3();
+  const prevTargetSnap = new THREE.Vector3();
+  let hasUnclipped = false;
+
+  function clampCameraWithColliders() {
+    const boxes = world?.colliders;
+    if (!boxes?.length) return;
+    if (overview) {
+      prevTargetSnap.copy(controls.target);
+      if (clampTargetOutsideBuildings(controls.target, boxes)) {
+        unclippedCamPos.x += controls.target.x - prevTargetSnap.x;
+        unclippedCamPos.y += controls.target.y - prevTargetSnap.y;
+        unclippedCamPos.z += controls.target.z - prevTargetSnap.z;
+      }
+    }
+    const safe = resolveCameraPosition(controls.target, unclippedCamPos, boxes);
+    camera.position.set(safe.x, safe.y, safe.z);
+    camera.lookAt(controls.target);
+  }
 
   function computeCloseView(preserveZoom) {
     pose.getBoundingSphere(sphere);
-    const oldDirection = camera.position.clone().sub(controls.target);
+    const baseEye = preserveZoom && hasUnclipped ? unclippedCamPos : camera.position;
+    const oldDirection = baseEye.clone().sub(controls.target);
     const hasDir = preserveZoom && oldDirection.lengthSq() > 1e-8;
     const zoomFactor = hasDir && baseDistance ? oldDirection.length() / baseDistance : 1;
     const fov = 40;
     const angle = (fov * Math.PI) / 360;
     const smallerAngle = Math.min(angle, Math.atan(Math.tan(angle) * camera.aspect));
     const nextBase = (Math.max(sphere.radius, 0.001) * 1.15) / Math.sin(smallerAngle);
-    const dir = hasDir ? oldDirection.normalize() : defaultDirection;
+    const defaultDir = world?.config.closeDirection
+      ? new THREE.Vector3().fromArray(world.config.closeDirection).normalize()
+      : defaultDirection;
+    const dir = hasDir ? oldDirection.normalize() : defaultDir;
     const target = sphere.center.clone();
     const eye = target.clone().addScaledVector(dir, nextBase * zoomFactor);
     return {
@@ -326,12 +368,17 @@ export async function createViewer(container, parts, events) {
     controls.maxPolarAngle = view.maxPolarAngle;
     camera.updateProjectionMatrix();
     controls.update();
+    unclippedCamPos.copy(camera.position);
+    hasUnclipped = true;
+    clampCameraWithColliders();
     cameraFlight = null;
     framingGoal = null;
   }
 
   function startCameraFlight(view) {
     if (!view) return;
+    unclippedCamPos.copy(camera.position);
+    hasUnclipped = true;
     if (view.baseDistance != null) baseDistance = view.baseDistance;
     controls.minDistance = Math.min(controls.minDistance, view.minDistance);
     controls.maxDistance = Math.max(controls.maxDistance, view.maxDistance);
@@ -367,7 +414,10 @@ export async function createViewer(container, parts, events) {
   const worldFade = { value: 0, phase: 'idle', pending: null };
 
   function applyWorldVisuals(loadedWorld, immediate) {
-    const cfg = loadedWorld.config;
+    const cfg =
+      festivalOn && loadedWorld.config.night
+        ? { ...loadedWorld.config, ...loadedWorld.config.night }
+        : loadedWorld.config;
     targetSkyColor.set(cfg.sky);
     targetSkyTop.set(cfg.skyTop ?? cfg.sky);
     targetSkyHorizon.set(cfg.skyHorizon ?? cfg.sky);
@@ -379,6 +429,10 @@ export async function createViewer(container, parts, events) {
     fogState.targetNear = cfg.fog[0];
     fogState.targetFar = cfg.fog[1];
     fogState.targetClouds = cfg.clouds ?? 0.35;
+    lightGoals.hemi = cfg.hemiIntensity ?? 0.72;
+    lightGoals.sun = cfg.sunIntensity ?? 2.05;
+    lightGoals.rim = cfg.rimIntensity ?? 0.62;
+    lightGoals.exposure = cfg.exposure ?? 1.06;
 
     if (immediate) {
       skyColor.copy(targetSkyColor);
@@ -390,10 +444,14 @@ export async function createViewer(container, parts, events) {
       skyDome.uniforms.cloudIntensity.value = fogState.targetClouds;
       hemi.color.copy(targetHemiSky);
       hemi.groundColor.copy(targetHemiGround);
+      hemi.intensity = lightGoals.hemi;
       scene.fog.color.copy(targetSkyHorizon);
       scene.fog.near = fogState.near = fogState.targetNear;
       scene.fog.far = fogState.far = fogState.targetFar;
       key.color.copy(targetSunColor);
+      key.intensity = lightGoals.sun;
+      rim.intensity = lightGoals.rim;
+      renderer.toneMappingExposure = lightGoals.exposure;
       key.position.copy(targetLightPos);
       key.target.position.set(0, 0, 0);
       key.target.updateMatrixWorld();
@@ -401,6 +459,12 @@ export async function createViewer(container, parts, events) {
   }
 
   function swapWorldGroup(nextWorld, immediate) {
+    const isFirstWorld = !world;
+    if (festivalOn) {
+      world?.festival?.setActive(false);
+      festivalOn = false;
+      festivalFollow = false;
+    }
     if (world) scene.remove(world.group);
     world = nextWorld;
     scene.add(world.group);
@@ -412,9 +476,9 @@ export async function createViewer(container, parts, events) {
         if (immediate) applyViewImmediate(view);
         else startCameraFlight(view);
       } else if (immediate) {
-        updateFraming(true, true);
+        updateFraming(!isFirstWorld && !world?.config.closeDirection, true);
       } else {
-        const closeView = computeCloseView(true);
+        const closeView = computeCloseView(!world?.config.closeDirection);
         startCameraFlight(closeView);
       }
     }
@@ -643,6 +707,19 @@ export async function createViewer(container, parts, events) {
       fogState.far = scene.fog.far = fogState.targetFar;
     }
 
+    const dampScalar = (cur, target, setFn) => {
+      if (Math.abs(cur - target) > 0.002) {
+        setFn(damp(cur, target, 6.5, dt));
+        active = true;
+      } else if (cur !== target) {
+        setFn(target);
+      }
+    };
+    dampScalar(hemi.intensity, lightGoals.hemi, (v) => { hemi.intensity = v; });
+    dampScalar(key.intensity, lightGoals.sun, (v) => { key.intensity = v; });
+    dampScalar(rim.intensity, lightGoals.rim, (v) => { rim.intensity = v; });
+    dampScalar(renderer.toneMappingExposure, lightGoals.exposure, (v) => { renderer.toneMappingExposure = v; });
+
     return active;
   }
 
@@ -791,39 +868,58 @@ export async function createViewer(container, parts, events) {
       tirePlume.step(dt, 0.42);
     }
 
-    // 隔帧轻刷阴影贴图，保住 120Hz 丝滑高帧率同时投影紧跟车身
-    if ((shadowFrameToggle++ & 1) === 0) {
+    // 静止时不重复刷新阴影贴图；高速行驶时隔帧轻刷以保持满帧丝滑
+    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
+      driveShadowPrimed = true;
       key.target.position.set(st.x, carY, st.z);
       key.target.updateMatrixWorld();
       key.position.set(st.x + targetLightPos.x, carY + targetLightPos.y, st.z + targetLightPos.z);
       renderer.shadowMap.needsUpdate = true;
     }
 
-    // 真实 F1 动感追尾机位（跟随车尾实际速度矢量与侧滑，300+ km/h 视野拉开与微幅路感振动）
-    const speedRatio = Math.min(1, st.speedKmh / MAX_SPEED_KMH);
-    const backDist = 0.42 + speedRatio * 0.11;
-    const height = 0.152 + speedRatio * 0.024;
-    const highSpeedBuzz = speedRatio > 0.72 ? (Math.random() - 0.5) * 0.0012 * (speedRatio - 0.72) : 0;
-    const kerbShake = (st.surface === 'kerb' && st.speedKmh > 25 ? (Math.random() - 0.5) * 0.0035 : 0) + highSpeedBuzz;
+    const speedRatio = Math.min(1, st.speedKmh / (REF_HIGH_SPEED_KMH + 20));
 
-    driveCamPos.set(
-      st.x - sinY * backDist - cosY * st.steerAngle * 0.055,
-      carY + height + kerbShake,
-      st.z - cosY * backDist + sinY * st.steerAngle * 0.055,
-    );
-    driveCamTarget.set(
-      st.x + sinY * (0.3 + speedRatio * 0.34) - cosY * st.steerAngle * 0.03,
-      carY + 0.054,
-      st.z + cosY * (0.3 + speedRatio * 0.34) + sinY * st.steerAngle * 0.03,
-    );
+    if (firstPerson) {
+      // 真实 F1 车手第一人称驾驶舱视角：隐藏头盔，位于 Halo 拱梁下方平视前翼与双前轮
+      carRig.updateMatrixWorld(true);
+      fpvEye.set(0, 0.0345, 0.018).applyMatrix4(carRig.matrixWorld);
+      fpvTarget.set(-st.steerAngle * 0.04, 0.032, 0.75).applyMatrix4(carRig.matrixWorld);
+      fpvUp.set(0, 1, 0).applyQuaternion(carRig.quaternion);
 
-    const camAlpha = 1 - Math.exp(-11.5 * dt);
-    camera.position.lerp(driveCamPos, camAlpha);
-    controls.target.lerp(driveCamTarget, 1 - Math.exp(-14 * dt));
-    camera.fov = damp(camera.fov, 44 + speedRatio * 17, 7, dt);
-    camera.near = 0.01;
-    camera.updateProjectionMatrix();
-    camera.lookAt(controls.target);
+      camera.position.copy(fpvEye);
+      controls.target.copy(fpvTarget);
+      camera.up.copy(fpvUp);
+      camera.fov = damp(camera.fov, 60 + speedRatio * 14, 9, dt);
+      camera.near = 0.004;
+      camera.updateProjectionMatrix();
+      camera.lookAt(controls.target);
+    } else {
+      // 真实 F1 动感追尾机位（跟随车尾实际速度矢量与侧滑）
+      const backDist = 0.42 + speedRatio * 0.11;
+      const height = 0.152 + speedRatio * 0.024;
+
+      driveCamPos.set(
+        st.x - sinY * backDist - cosY * st.steerAngle * 0.055,
+        carY + height,
+        st.z - cosY * backDist + sinY * st.steerAngle * 0.055,
+      );
+      driveCamTarget.set(
+        st.x + sinY * (0.3 + speedRatio * 0.34) - cosY * st.steerAngle * 0.03,
+        carY + 0.054,
+        st.z + cosY * (0.3 + speedRatio * 0.34) + sinY * st.steerAngle * 0.03,
+      );
+
+      const camAlpha = 1 - Math.exp(-11.5 * dt);
+      if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
+      else camera.position.lerp(driveCamPos, camAlpha);
+      if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
+      else controls.target.lerp(driveCamTarget, 1 - Math.exp(-14 * dt));
+      camera.up.set(0, 1, 0);
+      camera.fov = damp(camera.fov, 44 + speedRatio * 17, 7, dt);
+      camera.near = 0.01;
+      camera.updateProjectionMatrix();
+      camera.lookAt(controls.target);
+    }
 
     events.onDriveTelemetry?.({
       mode: 'spa',
@@ -841,115 +937,105 @@ export async function createViewer(container, parts, events) {
     return true;
   }
 
-  function stepDragRace(dt) {
-    if (!dragEngine || !world?.dragRig) return false;
-    const st = dragEngine.step(dt);
-    const rig = world.dragRig;
+  function stepStreetDrive(dt) {
+    if (!streetEngine) return false;
+    streetEngine.setObstacles(festivalOn && world?.festival ? world.festival.getObstacles() : []);
+    const st = streetEngine.step(dt);
 
-    if (st.phase === 'armed' && st.lightsLit > prevLightsLit) {
-      audio.playBeep(560, 0.11, 0.26);
-      rig.setStartLights(st.lightsLit, false);
-    }
-    if (prevDrivePhase === 'armed' && st.phase === 'lights_out') {
-      rig.setStartLights(0, false);
-      rig.updateDisplay({ title: 'GO!', titleColor: '#48ff95' });
-      audio.playBeep(1040, 0.2, 0.3);
-    }
-    if (prevDrivePhase !== 'jump_start' && st.phase === 'jump_start') {
-      rig.setStartLights(5, true);
-      rig.updateDisplay({ title: 'JUMP START', reaction: 'FAULT', jumpStart: true });
-      audio.playBeep(240, 0.35, 0.35);
-    }
-    if (prevDrivePhase === 'running' && (st.phase === 'braking' || st.phase === 'finished')) {
-      rig.setFinishLights(true);
-      audio.playBeep(920, 0.14, 0.3);
-      setTimeout(() => audio.playBeep(1240, 0.26, 0.32), 120);
-      rig.updateDisplay({
-        title: 'FINISH!',
-        titleColor: '#ffd29d',
-        reaction: `${st.reactionTime.toFixed(3)} s`,
-        race: `${st.raceTime.toFixed(3)} s`,
-        total: `${st.totalTime.toFixed(3)} s`,
-        avgSpeed: `${st.avgSpeedMps.toFixed(2)} m/s`,
-        peakSpeed: `${st.peakSpeedMps.toFixed(2)} m/s`,
-      });
-      dragFinishFocusDelay = 0.55;
-      dragFocusedScreen = false;
-    }
+    audio.updateEngine({
+      rpm: st.rpm,
+      throttle: st.speedKmh > 12 ? 0.8 : 0.25,
+      surface: st.surface,
+      speedKmh: st.speedKmh,
+      shiftFlash: st.shiftFlash,
+      downshiftBlip: st.downshiftBlip,
+      slipIntensity: st.slipIntensity,
+    });
 
-    prevLightsLit = st.lightsLit;
-    prevDrivePhase = st.phase;
+    carRig.position.set(st.x, st.heave, st.z);
+    carRig.rotation.order = 'YXZ';
+    carRig.rotation.set(st.pitch, st.yaw, st.roll);
+    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
 
-    carRig.position.set(0, 0, st.z);
-    carRig.rotation.set(0, 0, 0);
-    applyWheelTransform(st.wheelSpin, 0);
-
-    key.target.position.set(0, 0, st.z);
-    key.target.updateMatrixWorld();
-    key.position.set(targetLightPos.x, targetLightPos.y, st.z + targetLightPos.z);
-    renderer.shadowMap.needsUpdate = true;
-
-    if (st.co2Plume > 0.02) {
-      const n = Math.max(2, Math.round(st.co2Plume * 9));
-      for (let i = 0; i < n; i++) {
-        co2Plume.emit(
-          (Math.random() - 0.5) * 0.012,
-          0.028 + (Math.random() - 0.5) * 0.01,
-          st.z - 0.115,
-          (Math.random() - 0.5) * 0.25,
-          (Math.random() - 0.3) * 0.16,
-          -2.4 - Math.random() * 2.6,
-          0.26 + Math.random() * 0.22,
+    const sinY = Math.sin(st.yaw);
+    const cosY = Math.cos(st.yaw);
+    if (st.slipIntensity > 0.22 && st.speedKmh > 12) {
+      for (const side of [-0.036, 0.036]) {
+        const wx = st.x - sinY * 0.068 - cosY * side;
+        const wz = st.z - cosY * 0.068 + sinY * side;
+        tirePlume.emit(
+          wx,
+          0.012,
+          wz,
+          -sinY * 0.22 + (Math.random() - 0.5) * 0.1,
+          0.07 + Math.random() * 0.06,
+          -cosY * 0.22 + (Math.random() - 0.5) * 0.1,
+          0.3 + Math.random() * 0.15,
         );
       }
+      tirePlume.step(dt, 0.42, 0xe4e8ec);
+    } else {
+      tirePlume.step(dt, 0.42);
     }
-    co2Plume.step(dt, 0.72);
 
-    if (st.phase === 'armed' || st.phase === 'lights_out' || st.phase === 'jump_start') {
-      driveCamPos.fromArray(rig.startCamera.eye);
-      driveCamTarget.fromArray(rig.startCamera.target);
-      camera.position.lerp(driveCamPos, 1 - Math.exp(-7 * dt));
-      controls.target.lerp(driveCamTarget, 1 - Math.exp(-8 * dt));
-      camera.fov = damp(camera.fov, rig.startCamera.fov, 7, dt);
-      camera.near = 0.01;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    } else if (st.phase === 'running' || (st.phase === 'braking' && dragFinishFocusDelay > 0)) {
-      if (st.phase === 'braking') dragFinishFocusDelay = Math.max(0, dragFinishFocusDelay - dt);
-      const speedBoost = Math.min(1, st.speedMps / 22);
-      driveCamPos.set(0.32 + speedBoost * 0.2, 0.18 + speedBoost * 0.06, st.z - 0.52 - speedBoost * 0.22);
-      driveCamTarget.set(0, 0.05, st.z + 0.35 + speedBoost * 0.3);
-      camera.position.lerp(driveCamPos, 1 - Math.exp(-15 * dt));
-      controls.target.lerp(driveCamTarget, 1 - Math.exp(-16 * dt));
-      camera.fov = damp(camera.fov, 44 + speedBoost * 16, 9, dt);
-      camera.near = 0.01;
+    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
+      driveShadowPrimed = true;
+      key.target.position.set(st.x, 0, st.z);
+      key.target.updateMatrixWorld();
+      key.position.set(st.x + targetLightPos.x, targetLightPos.y, st.z + targetLightPos.z);
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    const speedRatio = Math.min(1, st.speedKmh / 160);
+
+    if (firstPerson) {
+      carRig.updateMatrixWorld(true);
+      fpvEye.set(0, 0.0345, 0.018).applyMatrix4(carRig.matrixWorld);
+      fpvTarget.set(-st.steerAngle * 0.04, 0.032, 0.75).applyMatrix4(carRig.matrixWorld);
+      fpvUp.set(0, 1, 0).applyQuaternion(carRig.quaternion);
+
+      camera.position.copy(fpvEye);
+      controls.target.copy(fpvTarget);
+      camera.up.copy(fpvUp);
+      camera.fov = damp(camera.fov, 60 + speedRatio * 14, 9, dt);
+      camera.near = 0.004;
       camera.updateProjectionMatrix();
       camera.lookAt(controls.target);
     } else {
-      if (!dragFocusedScreen) dragFocusedScreen = true;
-      driveCamPos.fromArray(rig.displayCamera.eye);
-      driveCamTarget.fromArray(rig.displayCamera.target);
-      camera.position.lerp(driveCamPos, 1 - Math.exp(-4.8 * dt));
-      controls.target.lerp(driveCamTarget, 1 - Math.exp(-5.5 * dt));
-      camera.fov = damp(camera.fov, rig.displayCamera.fov, 6, dt);
+      const backDist = 0.40 + speedRatio * 0.08;
+      const height = 0.15;
+
+      driveCamPos.set(
+        st.x - sinY * backDist - cosY * st.steerAngle * 0.045,
+        height,
+        st.z - cosY * backDist + sinY * st.steerAngle * 0.045,
+      );
+      driveCamTarget.set(
+        st.x + sinY * (0.28 + speedRatio * 0.24) - cosY * st.steerAngle * 0.03,
+        0.052,
+        st.z + cosY * (0.28 + speedRatio * 0.24) + sinY * st.steerAngle * 0.03,
+      );
+
+      if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
+      else camera.position.lerp(driveCamPos, 1 - Math.exp(-12 * dt));
+      if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
+      else controls.target.lerp(driveCamTarget, 1 - Math.exp(-15 * dt));
+      camera.up.set(0, 1, 0);
+      camera.fov = damp(camera.fov, 46 + speedRatio * 10, 7, dt);
       camera.near = 0.01;
       camera.updateProjectionMatrix();
       camera.lookAt(controls.target);
     }
 
     events.onDriveTelemetry?.({
-      mode: 'drag',
-      phase: st.phase,
-      lightsLit: st.lightsLit,
-      speedMps: st.speedMps,
-      avgSpeedMps: st.avgSpeedMps,
-      peakSpeedMps: st.peakSpeedMps,
-      z: st.z,
-      reactionTime: st.reactionTime,
-      raceTime: st.raceTime,
-      totalTime: st.totalTime,
-      jumpStart: st.jumpStart,
-      focusedScreen: dragFocusedScreen,
+      mode: 'street',
+      speedKmh: st.speedKmh,
+      gear: st.gear,
+      rpm: st.rpm,
+      steerAngle: st.steerAngle,
+      elapsed: st.elapsed,
+      streetName: st.streetName,
+      blockedByDragon: st.blockedByDragon,
     });
     return true;
   }
@@ -957,6 +1043,10 @@ export async function createViewer(container, parts, events) {
   function stepCamera(dt) {
     if (driveMode) return false;
     let active = false;
+
+    if (hasUnclipped) {
+      camera.position.copy(unclippedCamPos);
+    }
 
     if (cameraFlight) {
       const factor = 1 - Math.exp(-7.5 * dt);
@@ -966,12 +1056,16 @@ export async function createViewer(container, parts, events) {
       camera.near = damp(camera.near, cameraFlight.near, 8.5, dt);
       camera.updateProjectionMatrix();
 
-      const posLeft = camera.position.distanceTo(cameraFlight.eye);
+      unclippedCamPos.copy(camera.position);
+      hasUnclipped = true;
+
+      const posLeft = unclippedCamPos.distanceTo(cameraFlight.eye);
       const tgtLeft = controls.target.distanceTo(cameraFlight.target);
       const fovLeft = Math.abs(camera.fov - cameraFlight.fov);
       if (posLeft < 0.002 && tgtLeft < 0.002 && fovLeft < 0.05) {
         applyViewImmediate(cameraFlight);
       } else {
+        clampCameraWithColliders();
         active = true;
       }
       return active;
@@ -1004,6 +1098,9 @@ export async function createViewer(container, parts, events) {
     const orbitMoving =
       prevCamPos.distanceToSquared(camera.position) > 1e-10 ||
       prevTarget.distanceToSquared(controls.target) > 1e-10;
+    unclippedCamPos.copy(camera.position);
+    hasUnclipped = true;
+    clampCameraWithColliders();
     return active || orbitMoving || isUserOrbiting;
   }
 
@@ -1063,15 +1160,36 @@ export async function createViewer(container, parts, events) {
     if (stepAtmosphere(dt)) keepGoing = true;
     if (stepWorldFade(dt)) keepGoing = true;
 
+    if (festivalOn && world?.festival) {
+      world.festival.update(dt, camera, renderer);
+      if (festivalFollow && !driveMode) {
+        world.festival.getFocus(festivalFocus);
+        focusDelta.subVectors(festivalFocus, lastFestivalFocus);
+        controls.target.add(focusDelta);
+        camera.position.add(focusDelta);
+        if (hasUnclipped) unclippedCamPos.add(focusDelta);
+        if (cameraFlight) {
+          cameraFlight.eye.add(focusDelta);
+          cameraFlight.target.add(focusDelta);
+        }
+        lastFestivalFocus.copy(festivalFocus);
+      }
+      keepGoing = true;
+    }
+
     if (driveMode === 'spa') {
       if (stepSpaDrive(dt)) keepGoing = true;
-    } else if (driveMode === 'drag') {
-      if (stepDragRace(dt)) keepGoing = true;
+    } else if (driveMode === 'street') {
+      if (stepStreetDrive(dt)) keepGoing = true;
     } else if (stepCamera(dt)) {
       keepGoing = true;
     }
 
-    renderer.render(scene, camera);
+    if (festivalOn && bloom) {
+      bloom.render();
+    } else {
+      renderer.render(scene, camera);
+    }
 
     if (!driveMode && hoverDirty && !isUserOrbiting) {
       hoverDirty = false;
@@ -1100,7 +1218,8 @@ export async function createViewer(container, parts, events) {
     if (driveMode) return;
     isUserOrbiting = false;
     if (!overview && baseDistance > 0) {
-      lockedZoomFactor = camera.position.distanceTo(controls.target) / baseDistance;
+      const refEye = hasUnclipped ? unclippedCamPos : camera.position;
+      lockedZoomFactor = refEye.distanceTo(controls.target) / baseDistance;
     }
     if (hoverPoint) hoverDirty = true;
     invalidate();
@@ -1184,17 +1303,13 @@ export async function createViewer(container, parts, events) {
 
   function resetCarRig() {
     surfaceState.initialized = false;
+    driveShadowPrimed = false;
     carRig.position.set(0, 0, 0);
     carRig.rotation.set(0, 0, 0);
     applyWheelTransform(0, 0);
-    co2Plume.reset();
     tirePlume.reset();
     world?.startGantry?.setLights(0);
-    if (world?.dragRig) {
-      world.dragRig.setStartLights(0, false);
-      world.dragRig.setFinishLights(false);
-      world.dragRig.updateDisplay({ title: 'SET!' });
-    }
+    syncHelmetVisibility();
     key.target.position.set(0, 0, 0);
     key.target.updateMatrixWorld();
     key.position.copy(targetLightPos);
@@ -1239,10 +1354,11 @@ export async function createViewer(container, parts, events) {
     setOverview(next, { immediate = false } = {}) {
       if (!world || overview === next || driveMode) return;
       if (next) {
+        const refEye = hasUnclipped ? unclippedCamPos : camera.position;
         lastClose = {
-          eye: camera.position.clone(),
+          eye: refEye.clone(),
           target: controls.target.clone(),
-          zoomFactor: baseDistance > 0 ? camera.position.distanceTo(controls.target) / baseDistance : 1,
+          zoomFactor: baseDistance > 0 ? refEye.distanceTo(controls.target) / baseDistance : 1,
         };
       } else {
         roamInput.x = 0;
@@ -1278,7 +1394,8 @@ export async function createViewer(container, parts, events) {
       const clamped = Math.min(1, Math.max(0, amount));
       explodeTarget = clamped;
       if (!overview && !driveMode && baseDistance > 0) {
-        lockedZoomFactor = camera.position.distanceTo(controls.target) / baseDistance;
+        const refEye = hasUnclipped ? unclippedCamPos : camera.position;
+        lockedZoomFactor = refEye.distanceTo(controls.target) / baseDistance;
       }
       if (immediate) {
         explodeSpring.value = clamped;
@@ -1331,8 +1448,14 @@ export async function createViewer(container, parts, events) {
       cameraFlight = null;
       framingGoal = null;
 
-      explodeTarget = 0;
-      explodeActive = true;
+      if (firstPerson) {
+        explodeTarget = 0;
+        explodeActive = false;
+        pose.set(0);
+      } else {
+        explodeTarget = 0;
+        explodeActive = true;
+      }
       resetCarRig();
       prevLightsLit = 0;
       prevDrivePhase = '';
@@ -1341,7 +1464,8 @@ export async function createViewer(container, parts, events) {
         if (!world.track) return false;
         driveMode = 'spa';
         spaEngine = createRaceEngine(world.track);
-        dragEngine = null;
+        streetEngine = null;
+        syncHelmetVisibility();
         // 驾驶期隐藏 88 个地图铭牌省 Draw Call，并限制 DPR<=1.5 保满帧丝滑
         if (world.legendGroup) world.legendGroup.visible = false;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -1350,16 +1474,14 @@ export async function createViewer(container, parts, events) {
         return true;
       }
 
-      if (mode === 'drag') {
-        if (!world.dragRig) return false;
-        driveMode = 'drag';
+      if (mode === 'street') {
+        if (!world.drive) return false;
+        driveMode = 'street';
         spaEngine = null;
-        dragEngine = createDragRaceEngine();
-        dragFinishFocusDelay = 0;
-        dragFocusedScreen = false;
-        world.dragRig.setStartLights(0, false);
-        world.dragRig.setFinishLights(false);
-        world.dragRig.updateDisplay({ title: 'SET!' });
+        streetEngine = createFreeDriveEngine(world.drive);
+        syncHelmetVisibility();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        audio.startEngine();
         invalidate();
         return true;
       }
@@ -1367,15 +1489,7 @@ export async function createViewer(container, parts, events) {
     },
     setDriveInput(input) {
       spaEngine?.setInput(input);
-    },
-    triggerDragLaunch() {
-      if (driveMode !== 'drag' || !dragEngine) return null;
-      const result = dragEngine.triggerLaunch();
-      if (result === 'launched') {
-        audio.playCo2Launch();
-      }
-      invalidate();
-      return result;
+      streetEngine?.setInput(input);
     },
     restartDrive() {
       if (!driveMode) return;
@@ -1385,10 +1499,9 @@ export async function createViewer(container, parts, events) {
       if (driveMode === 'spa' && spaEngine) {
         spaEngine.reset();
         audio.startEngine();
-      } else if (driveMode === 'drag' && dragEngine) {
-        dragEngine.reset();
-        dragFinishFocusDelay = 0;
-        dragFocusedScreen = false;
+      } else if (driveMode === 'street' && streetEngine) {
+        streetEngine.reset();
+        audio.startEngine();
       }
       invalidate();
     },
@@ -1396,8 +1509,12 @@ export async function createViewer(container, parts, events) {
       if (!driveMode) return;
       driveMode = null;
       spaEngine = null;
-      dragEngine = null;
+      streetEngine = null;
+      syncHelmetVisibility();
       audio.stopEngine();
+      camera.up.set(0, 1, 0);
+      camera.near = 0.01;
+      camera.updateProjectionMatrix();
       if (world?.legendGroup) world.legendGroup.visible = true;
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       resetCarRig();
@@ -1413,9 +1530,81 @@ export async function createViewer(container, parts, events) {
       hoverDirty = true;
       invalidate();
     },
+    setFirstPerson(enabled) {
+      firstPerson = Boolean(enabled);
+      syncHelmetVisibility();
+      if (firstPerson && driveMode) {
+        explodeTarget = 0;
+        explodeActive = false;
+        pose.set(0);
+      }
+      if (!firstPerson) {
+        camera.up.set(0, 1, 0);
+        camera.near = 0.01;
+        camera.updateProjectionMatrix();
+      }
+      invalidate();
+      return firstPerson;
+    },
+    getFirstPerson() {
+      return firstPerson;
+    },
     setAudioMuted(muted) {
       audio.setMuted(muted);
       return audio.muted;
+    },
+    async setFestival(on) {
+      if (!world?.createFestival) return false;
+      const next = Boolean(on);
+      if (!next) {
+        festivalOn = false;
+        festivalFollow = false;
+        world.festival?.setActive(false);
+        applyWorldVisuals(world, false);
+        invalidate();
+        return false;
+      }
+      if (!world.festival) {
+        world.festival = await world.createFestival();
+      }
+      if (!bloom) {
+        const { createBloom } = await import('./festival-fx.js');
+        bloom = createBloom(renderer, scene, camera);
+      }
+      if (world?.id !== 'tai-hang' || lost) return false;
+      festivalOn = true;
+      festivalFollow = true;
+      world.festival.setActive(true);
+      world.festival.update(0, camera, renderer);
+      world.festival.getFocus(festivalFocus);
+      lastFestivalFocus.copy(festivalFocus);
+      if (!driveMode) {
+        startCameraFlight({
+          eye: festivalFocus.clone().add(new THREE.Vector3(-0.15, 0.44, 0.92)),
+          target: festivalFocus.clone(),
+          fov: 48,
+          near: 0.01,
+          minDistance: 0.12,
+          maxDistance: 18,
+          maxPolarAngle: Math.PI / 2 - 0.06,
+        });
+      }
+      applyWorldVisuals(world, false);
+      invalidate();
+      return true;
+    },
+    getFestivalState() {
+      if (!festivalOn || !world?.festival) return null;
+      return { ...world.festival.getState(), follow: festivalFollow };
+    },
+    setFestivalFollow(on) {
+      festivalFollow = Boolean(on);
+      if (festivalFollow && festivalOn && world?.festival) {
+        world.festival.getFocus(lastFestivalFocus);
+      }
+    },
+    setFestivalMuted(m) {
+      return world?.festival?.setMuted(m) ?? false;
     },
   };
 }

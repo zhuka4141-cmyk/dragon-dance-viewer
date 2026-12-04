@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  MAX_SPEED_KMH,
-  MAX_SPEED_MPS,
+  REF_HIGH_SPEED_KMH,
+  SPA_SCALE,
   buildSpaTrack,
-  createDragRaceEngine,
   createRaceEngine,
 } from '../src/spa-drive.js';
 
@@ -31,7 +30,7 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('race engine respects F1 countdown and reaches 350 km/h F1 top speed cap', () => {
+test('race engine respects F1 countdown, has no hard top speed cap, and accelerates slower at higher speed', () => {
   const track = makeOvalTrack(46.44, 400); // ~291.8m 近似 1:24 斯帕长度
   const engine = createRaceEngine(track);
   engine.reset();
@@ -48,9 +47,13 @@ test('race engine respects F1 countdown and reaches 350 km/h F1 top speed cap', 
   }
   assert.equal(engine.state.phase, 'racing');
 
-  // 长时间全油门加速，最高车速应冲上 330+ km/h 并严格封顶 350 km/h
-  for (let i = 0; i < 720; i++) {
-    // 轻微沿轨道中心线纠偏以保持在柏油路面
+  // 持续全油门沿赛道跑并记录经过 150 / 300 / 420 km/h 的用时，验证无封顶且速度越高加速越慢
+  const dt = 1 / 60;
+  let elapsed = 0;
+  let t150 = null;
+  let t300 = null;
+  let t420 = null;
+  for (let i = 0; i < 1200; i++) {
     const proj = track.project(engine.state.x, engine.state.z, engine.state.trackIndex);
     const tangentYaw = Math.atan2(proj.tx, proj.tz);
     let diff = tangentYaw - engine.state.yaw;
@@ -58,11 +61,54 @@ test('race engine respects F1 countdown and reaches 350 km/h F1 top speed cap', 
     while (diff < -Math.PI) diff += Math.PI * 2;
     const steer = Math.max(-1, Math.min(1, -diff * 2.4 - proj.lateral * 2.0));
     engine.setInput({ throttle: 1, brake: 0, steer });
-    engine.step(1 / 60);
+    engine.step(dt);
+    elapsed += dt;
+    if (t150 === null && engine.state.speedKmh >= 150) t150 = elapsed;
+    if (t300 === null && engine.state.speedKmh >= 300) t300 = elapsed;
+    if (t420 === null && engine.state.speedKmh >= 420) t420 = elapsed;
   }
-  assert.ok(engine.state.speedKmh > 330 && engine.state.speedKmh <= MAX_SPEED_KMH + 0.01, `got ${engine.state.speedKmh}`);
-  assert.ok(engine.state.speedMps <= MAX_SPEED_MPS + 1e-5);
-  assert.ok(engine.state.gear >= 7 && engine.state.gear <= 8);
+  assert.ok(engine.state.speedKmh > REF_HIGH_SPEED_KMH + 60, `expected > 420 km/h uncapped, got ${engine.state.speedKmh}`);
+  assert.ok(engine.state.speedMps * 3.6 * SPA_SCALE > 420);
+  assert.equal(engine.state.gear, 8);
+  assert.ok(t150 !== null && t300 !== null && t420 !== null);
+
+  const accBand1 = 150 / t150;
+  const accBand2 = 150 / (t300 - t150);
+  const accBand3 = 120 / (t420 - t300);
+  assert.ok(
+    accBand1 > accBand2 && accBand2 > accBand3 && accBand3 > 0,
+    `expected diminishing acceleration bands: ${accBand1.toFixed(1)} > ${accBand2.toFixed(1)} > ${accBand3.toFixed(1)}`,
+  );
+});
+
+test('parked idle on sloped track holds position with zero micro-creep or suspension jitter', () => {
+  const slopedPoints = [];
+  for (let i = 0; i <= 240; i++) {
+    const angle = (i / 240) * Math.PI * 2;
+    const x = 20 * (1 - Math.cos(angle));
+    const y = 2.0 * Math.sin(angle); // 明显陡坡验证怠速驻车不溜车
+    const z = 20 * Math.sin(angle);
+    slopedPoints.push([x, y, z]);
+  }
+  const slopedTrack = buildSpaTrack(slopedPoints);
+  const engine = createRaceEngine(slopedTrack);
+  engine.reset();
+  engine.setInput({ throttle: 0, brake: 0, steer: 0 });
+
+  for (let i = 0; i < 60; i++) engine.step(1 / 60);
+  const basePos = { x: engine.state.x, z: engine.state.z, pitch: engine.state.pitch };
+
+  // 等待进入 racing 后依然不踩油门刹车，保持 120 帧绝对静止
+  for (let i = 0; i < 160; i++) {
+    engine.step(1 / 60);
+    assert.equal(engine.state.speedKmh, 0);
+    assert.equal(engine.state.vx, 0);
+    assert.equal(engine.state.vy, 0);
+    assert.equal(engine.state.heave, 0);
+  }
+  assert.ok(Math.hypot(engine.state.x - basePos.x, engine.state.z - basePos.z) < 1e-9);
+  assert.ok(Math.abs(engine.state.pitch - basePos.pitch) < 1e-6);
+  assert.equal(engine.state.roll, 0);
 });
 
 test('steering turns car, barriers prevent leaving corridor, and one full lap finishes cleanly', () => {
@@ -103,35 +149,6 @@ test('steering turns car, barriers prevent leaving corridor, and one full lap fi
   assert.equal(finished, true, 'should finish after 1 full lap');
   assert.ok(engine.state.lapTime > 5);
   assert.equal(engine.state.progress, 1);
-});
-
-test('STEM Racing drag engine detects jump start and runs 20m at ~19 m/s average speed', () => {
-  const drag = createDragRaceEngine({ randomFn: () => 0.5 });
-  assert.equal(drag.state.phase, 'armed');
-  // 灭灯前按下必须判为抢跑
-  assert.equal(drag.triggerLaunch(), 'jump_start');
-  assert.equal(drag.state.phase, 'jump_start');
-
-  // 重置并等到五红灯全灭
-  drag.reset();
-  for (let i = 0; i < 120 && drag.state.phase === 'armed'; i++) drag.step(0.05);
-  assert.equal(drag.state.phase, 'lights_out');
-
-  // 模拟 0.16s 反应时间后发射
-  drag.step(0.05);
-  drag.step(0.05);
-  drag.step(0.05);
-  drag.step(0.01);
-  assert.equal(drag.triggerLaunch(), 'launched');
-  assert.ok(Math.abs(drag.state.reactionTime - 0.16) < 0.01);
-
-  for (let i = 0; i < 300 && drag.state.phase !== 'finished'; i++) {
-    drag.step(1 / 120);
-  }
-  assert.equal(drag.state.phase, 'finished');
-  assert.ok(drag.state.avgSpeedMps >= 17.5 && drag.state.avgSpeedMps <= 20.5, `avgSpeed ${drag.state.avgSpeedMps}`);
-  assert.ok(drag.state.raceTime > 0.95 && drag.state.raceTime < 1.18, `raceTime ${drag.state.raceTime}`);
-  assert.ok(Math.abs(drag.state.totalTime - (drag.state.reactionTime + drag.state.raceTime)) < 1e-6);
 });
 
 test('realistic steering updates front wheel steer angle and induces weight-transfer pitch & roll', () => {

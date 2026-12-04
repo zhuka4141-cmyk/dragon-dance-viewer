@@ -1,11 +1,14 @@
 import './style.css';
+import './tai-hang-play.css';
 import { descriptions } from './parts.js';
 import { initScenePicker } from './backgrounds.js';
+import { initFestivalUi } from './festival-ui.js';
 import { clampDt, damp } from './motion.js';
-import { MAX_SPEED_KMH } from './spa-drive.js';
+import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
 import driveIcon from 'lucide/icons/flag.svg?raw';
+import trophyIcon from 'lucide/icons/trophy.svg?raw';
 import volumeOnIcon from 'lucide/icons/volume-2.svg?raw';
 import volumeOffIcon from 'lucide/icons/volume-x.svg?raw';
 import rotateIcon from 'lucide/icons/rotate-ccw.svg?raw';
@@ -26,6 +29,7 @@ const leader = document.getElementById('part-leader');
 
 const driveToggle = document.getElementById('drive-toggle');
 const assemblyToggle = document.getElementById('assembly-toggle');
+const leaderboardToggle = document.getElementById('leaderboard-toggle');
 const overviewToggle = document.getElementById('overview-toggle');
 const status = document.getElementById('viewer-status');
 
@@ -45,6 +49,7 @@ const hudTimeLabel = document.getElementById('hud-time-label');
 const hudTime = document.getElementById('hud-time');
 const hudProgressWrap = document.getElementById('hud-progress-wrap');
 const hudProgressFill = document.getElementById('hud-progress-fill');
+const driveCameraBtn = document.getElementById('drive-camera');
 const driveMuteBtn = document.getElementById('drive-mute');
 const driveRestartBtn = document.getElementById('drive-restart');
 const driveExitBtn = document.getElementById('drive-exit');
@@ -55,36 +60,50 @@ const wheelGearEl = document.getElementById('wheel-gear');
 const pedalBrake = document.getElementById('pedal-brake');
 const pedalGas = document.getElementById('pedal-gas');
 
-const dragStatusText = document.getElementById('drag-status-text');
-const dragLaunchBtn = document.getElementById('drag-launch-btn');
-const dragBtnTitle = document.getElementById('drag-btn-title');
-const dragBtnSub = document.getElementById('drag-btn-sub');
-
 const driveFinishEl = document.getElementById('drive-finish');
 const finishLapTime = document.getElementById('finish-lap-time');
 const finishAvgSpeed = document.getElementById('finish-avg-speed');
 const finishMaxSpeed = document.getElementById('finish-max-speed');
+const spaScoreForm = document.getElementById('spa-score-form');
+const spaDriverInput = document.getElementById('spa-driver-input');
+const spaSubmitScoreBtn = document.getElementById('spa-submit-score');
+const spaSubmitStatus = document.getElementById('spa-submit-status');
 const finishRetryBtn = document.getElementById('finish-retry');
+const finishLeaderboardBtn = document.getElementById('finish-leaderboard');
 const finishExitBtn = document.getElementById('finish-exit');
+
+const leaderboardModal = document.getElementById('leaderboard-modal');
+const lbRefreshBtn = document.getElementById('lb-refresh');
+const lbCloseBtn = document.getElementById('lb-close');
+const lbListEl = document.getElementById('lb-list');
+const lbFootnoteEl = document.getElementById('lb-footnote');
 
 const roamJoystick = document.getElementById('roam-joystick');
 const roamKnob = document.getElementById('roam-knob');
 
 // 按钮图标注入
 driveToggle.querySelector('.btn-icon').innerHTML = driveIcon;
+leaderboardToggle.innerHTML = trophyIcon;
 overviewToggle.querySelector('.icon-a').innerHTML = overviewIcon;
 overviewToggle.querySelector('.icon-b').innerHTML = closeViewIcon;
 driveMuteBtn.innerHTML = volumeOnIcon;
 driveRestartBtn.innerHTML = rotateIcon;
+lbRefreshBtn.innerHTML = rotateIcon;
+
+const leaderboard = createLeaderboardClient();
 
 let exploded = true;
 let overview = false;
 let viewer = null;
 let scenePickerApi = null;
+let festivalUi = null;
 let parts = [];
 let activeStill = stillA;
 let standbyStill = stillB;
 let isAudioMuted = false;
+let spaFinishHandled = false;
+let latestSpaMetrics = null;
+let leaderboardOpen = false;
 
 // ===== 平滑加载进度条驱动 =====
 const loadState = { target: 0.06, displayed: 0, done: false, raf: 0, lastNow: 0 };
@@ -292,21 +311,24 @@ function hideWorldLoadOverlay() {
 }
 
 function syncDriveButtonLabel(sceneId) {
-  const isDrag = sceneId === 'world-finals';
-  driveToggle.classList.toggle('is-alt', isDrag);
-  driveToggle.title = isDrag ? '开始 STEM Racing 20m CO₂ 发车' : '在斯帕赛道开始 F1 驾驶';
-  driveToggle.setAttribute('aria-label', isDrag ? '开始发车' : '开始驾驶');
+  if (sceneId === 'tai-hang') {
+    driveToggle.title = '在大坑街区自由驾驶';
+    driveToggle.setAttribute('aria-label', '开始驾驶');
+  } else {
+    driveToggle.title = '在斯帕赛道开始 F1 驾驶';
+    driveToggle.setAttribute('aria-label', '开始驾驶');
+  }
 }
 
 async function switchWorldWithFeedback(id) {
   if (!viewer) return false;
   if (viewer.getWorldId() === id) return true;
-  const needsDownload = id === 'spa' || id === 'world-finals';
+  const needsDownload = id === 'spa';
   let showedOverlay = false;
   const delayId = needsDownload
     ? setTimeout(() => {
         showedOverlay = true;
-        showWorldLoadOverlay(id === 'spa' ? '正在加载斯帕 1:24 真实全赛道' : '正在加载 2022 世界总决赛赛道', 0.08);
+        showWorldLoadOverlay('正在加载斯帕 1:24 真实全赛道', 0.08);
       }, 140)
     : 0;
   try {
@@ -314,10 +336,7 @@ async function switchWorldWithFeedback(id) {
       onWorldProgress(ratio) {
         clearTimeout(delayId);
         showedOverlay = true;
-        showWorldLoadOverlay(
-          id === 'spa' ? `加载斯帕全赛道 ${Math.round(ratio * 100)}%` : `加载世界总决赛赛道 ${Math.round(ratio * 100)}%`,
-          ratio,
-        );
+        showWorldLoadOverlay(`加载斯帕全赛道 ${Math.round(ratio * 100)}%`, ratio);
       },
     });
     clearTimeout(delayId);
@@ -426,7 +445,8 @@ const driveInput = {
 };
 
 function syncDriveControls() {
-  if (!viewer || viewer.getDriveMode() !== 'spa') return;
+  const mode = viewer?.getDriveMode();
+  if (!viewer || (mode !== 'spa' && mode !== 'street')) return;
   const keySteer = (driveInput.keyRight ? 1 : 0) - (driveInput.keyLeft ? 1 : 0);
   const steer = driveInput.wheelActive ? driveInput.wheelSteer : keySteer;
   const throttle = driveInput.keyGas || driveInput.touchGas ? 1 : 0;
@@ -513,6 +533,148 @@ function formatLapTime(sec) {
   return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
+// ===== 斯帕赛道云端排行榜与第一人称视角控制 =====
+function syncCameraButton() {
+  const isFpv = Boolean(viewer?.getFirstPerson?.());
+  driveCameraBtn.setAttribute('aria-pressed', String(isFpv));
+  driveCameraBtn.textContent = isFpv ? '1P 车载' : '1P 视角';
+}
+
+function toggleFirstPersonView() {
+  if (!viewer) return;
+  viewer.setFirstPerson(!viewer.getFirstPerson());
+  syncCameraButton();
+}
+
+function setStatusMsg(el, text, tone = '') {
+  el.textContent = text;
+  el.classList.toggle('is-ok', tone === 'ok');
+  el.classList.toggle('is-err', tone === 'err');
+}
+
+function renderLeaderboardRows(entries, source) {
+  lbListEl.replaceChildren();
+  const header = document.createElement('div');
+  header.className = 'lb-row lb-row-head';
+  for (const title of ['排名', '车手', '单圈用时', '最高时速']) {
+    const cell = document.createElement('span');
+    cell.textContent = title;
+    header.append(cell);
+  }
+  lbListEl.append(header);
+
+  if (!entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'lb-empty';
+    empty.textContent = '暂无成绩，快来斯帕跑出首个纪录！';
+    lbListEl.append(empty);
+  } else {
+    const currentKey = sanitizeDriverName(leaderboard.getSavedDriverName()).toLowerCase();
+    for (const item of entries) {
+      const row = document.createElement('div');
+      row.className = 'lb-row';
+      if (currentKey && String(item.driver_name || '').toLowerCase() === currentKey) {
+        row.classList.add('is-me');
+      }
+      const rankEl = document.createElement('span');
+      rankEl.className = 'lb-rank';
+      if (item.rank <= 3) rankEl.classList.add(`is-top-${item.rank}`);
+      rankEl.textContent = String(item.rank);
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'lb-name';
+      nameEl.textContent = item.driver_name;
+
+      const timeEl = document.createElement('span');
+      timeEl.className = 'lb-time';
+      timeEl.textContent = formatSpaTimeMs(item.time_ms);
+
+      const secEl = document.createElement('span');
+      secEl.className = 'lb-sec';
+      secEl.textContent = `${Math.round(Number(item.max_speed_kmh))} km/h`;
+
+      row.append(rankEl, nameEl, timeEl, secEl);
+      lbListEl.append(row);
+    }
+  }
+
+  if (source === 'cloud') {
+    lbFootnoteEl.textContent = '斯帕成绩跨设备实时同步 · 同名自动保留最快纪录';
+  } else if (source === 'local_setup_pending') {
+    lbFootnoteEl.textContent = '云端表待激活（在 Supabase SQL Editor 运行迁移脚本后全网互通）· 当前显示本机记录';
+  } else {
+    lbFootnoteEl.textContent = '暂未连上云端服务器 · 当前显示本机记录';
+  }
+}
+
+async function refreshLeaderboard() {
+  lbListEl.replaceChildren();
+  const loadingEl = document.createElement('p');
+  loadingEl.className = 'lb-empty';
+  loadingEl.textContent = '正在读取排行榜…';
+  lbListEl.append(loadingEl);
+
+  const { entries, source } = await leaderboard.fetchLeaderboard(20);
+  if (!leaderboardOpen) return;
+  renderLeaderboardRows(entries, source);
+}
+
+function openLeaderboard() {
+  leaderboardOpen = true;
+  leaderboardModal.classList.add('is-visible');
+  leaderboardModal.setAttribute('aria-hidden', 'false');
+  void refreshLeaderboard();
+}
+
+function closeLeaderboard() {
+  leaderboardOpen = false;
+  leaderboardModal.classList.remove('is-visible');
+  leaderboardModal.setAttribute('aria-hidden', 'true');
+}
+
+function resetFinishSubmitStates() {
+  spaFinishHandled = false;
+  latestSpaMetrics = null;
+  spaSubmitScoreBtn.disabled = false;
+  spaSubmitScoreBtn.textContent = '上传成绩';
+  setStatusMsg(spaSubmitStatus, '');
+}
+
+async function handleScoreSubmit({ inputEl, buttonEl, statusEl, metrics }) {
+  if (!metrics) return;
+  const rawName = sanitizeDriverName(inputEl.value);
+  if (!rawName) {
+    setStatusMsg(statusEl, '请先输入 1–20 个字的昵称', 'err');
+    inputEl.focus();
+    return;
+  }
+  inputEl.value = rawName;
+  buttonEl.disabled = true;
+  const prevLabel = buttonEl.textContent;
+  buttonEl.textContent = '上传中…';
+  setStatusMsg(statusEl, '');
+  try {
+    const res = await leaderboard.submitScore({
+      driverName: rawName,
+      timeMs: metrics.timeMs,
+      maxSpeedKmh: metrics.maxSpeedKmh,
+      avgSpeedKmh: metrics.avgSpeedKmh,
+    });
+    const scopeLabel = res.source === 'cloud' ? '全网' : '本机';
+    const bestText = formatSpaTimeMs(res.best_time_ms);
+    if (res.improved) {
+      setStatusMsg(statusEl, `已上${scopeLabel}斯帕榜第 ${res.rank} 名！`, 'ok');
+    } else {
+      setStatusMsg(statusEl, `最佳纪录仍为 ${bestText}（第 ${res.rank} 名）`, 'ok');
+    }
+    buttonEl.textContent = '已上传';
+  } catch (err) {
+    setStatusMsg(statusEl, err?.message || '上传失败，请稍后重试', 'err');
+    buttonEl.disabled = false;
+    buttonEl.textContent = prevLabel;
+  }
+}
+
 function updateDriveTelemetry(data) {
   if (data.mode === 'spa') {
     const showLights = data.phase === 'countdown';
@@ -536,70 +698,62 @@ function updateDriveTelemetry(data) {
     steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
 
     if (data.phase === 'finished') {
-      const avgKmh = data.lapTime > 0 ? Math.min(MAX_SPEED_KMH, 7.004 / (data.lapTime / 3600)) : 0;
-      finishLapTime.textContent = formatLapTime(data.lapTime);
-      finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
-      finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
+      const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
+      if (!spaFinishHandled) {
+        spaFinishHandled = true;
+        latestSpaMetrics = {
+          timeMs: Math.round(data.lapTime * 1000),
+          maxSpeedKmh: Number(data.maxSpeedKmh.toFixed(2)),
+          avgSpeedKmh: Math.round(avgKmh),
+        };
+        finishLapTime.textContent = formatLapTime(data.lapTime);
+        finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
+        finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
+        if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
+        spaSubmitScoreBtn.disabled = false;
+        spaSubmitScoreBtn.textContent = '上传成绩';
+        setStatusMsg(spaSubmitStatus, '');
+      }
       driveFinishEl.classList.add('is-visible');
       driveFinishEl.setAttribute('aria-hidden', 'false');
     } else {
+      spaFinishHandled = false;
       driveFinishEl.classList.remove('is-visible');
       driveFinishEl.setAttribute('aria-hidden', 'true');
     }
     return;
   }
 
-  if (data.mode === 'drag') {
-    const showLights = data.phase === 'armed' || data.phase === 'jump_start';
-    startLightsEl.classList.toggle('is-visible', showLights);
-    startLightLamps.forEach((lamp, i) => lamp.classList.toggle('is-lit', showLights && i < data.lightsLit));
-
-    hudSpeed.textContent = data.speedMps.toFixed(1);
-    hudSpeedUnit.textContent = 'm/s';
-    hudGearBlock.hidden = true;
-    hudRpmWrap.hidden = true;
-    hudProgressWrap.hidden = false;
-    hudTimeLabel.textContent = 'STEM RACING · 20m';
-    hudTime.textContent = data.totalTime != null
-      ? `${data.totalTime.toFixed(3)} s`
-      : `${data.raceTime.toFixed(3)} s`;
-    hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.z / 20)).toFixed(4)})`;
-
-    dragLaunchBtn.classList.toggle('is-go', data.phase === 'lights_out');
-    dragLaunchBtn.classList.toggle('is-fault', data.phase === 'jump_start');
-
-    if (data.phase === 'armed') {
-      dragStatusText.textContent = '五红灯亮起中，请紧盯信号灯，切勿抢跑';
-      dragBtnTitle.textContent = '等待灭灯';
-      dragBtnSub.textContent = '全灭瞬间点击发射或按 Space';
-    } else if (data.phase === 'lights_out') {
-      dragStatusText.textContent = 'LIGHTS OUT! 立即击发 CO₂ 气瓶！';
-      dragBtnTitle.textContent = '立即发射！';
-      dragBtnSub.textContent = '点击或按 Space 触发';
-    } else if (data.phase === 'jump_start') {
-      dragStatusText.textContent = 'JUMP START 抢跑犯规！红灯未灭前提前触发';
-      dragBtnTitle.textContent = '重新发车';
-      dragBtnSub.textContent = '点击或按 Space 重来';
-    } else if (data.phase === 'running' || data.phase === 'braking') {
-      dragStatusText.textContent = `CO₂ 全力推进中 · 反应 ${data.reactionTime?.toFixed(3) ?? '0.000'} s`;
-      dragBtnTitle.textContent = `${data.speedMps.toFixed(1)} m/s`;
-      dragBtnSub.textContent = '冲向 20 米终点计时门';
-    } else if (data.phase === 'finished') {
-      dragStatusText.textContent = `反应 ${data.reactionTime.toFixed(3)}s · 赛程 ${data.raceTime.toFixed(3)}s · 总计 ${data.totalTime.toFixed(3)}s（均速 ${data.avgSpeedMps.toFixed(1)} m/s）`;
-      dragBtnTitle.textContent = '再来一次';
-      dragBtnSub.textContent = '起跑机大屏已显示本次成绩';
-    }
+  if (data.mode === 'street') {
+    startLightsEl.classList.remove('is-visible');
+    hudSpeed.textContent = String(Math.round(data.speedKmh));
+    hudSpeedUnit.textContent = 'km/h';
+    hudGearBlock.hidden = false;
+    hudRpmWrap.hidden = false;
+    hudProgressWrap.hidden = true;
+    const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
+    hudGear.textContent = gearText;
+    wheelGearEl.textContent = gearText;
+    hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
+    hudTimeLabel.textContent = data.blockedByDragon ? '火龍巡遊中 · 请让路' : data.streetName || 'TAI HANG';
+    hudTime.textContent = formatLapTime(data.elapsed);
+    steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
+    driveFinishEl.classList.remove('is-visible');
+    driveFinishEl.setAttribute('aria-hidden', 'true');
+    return;
   }
 }
 
 async function enterDriveMode() {
   if (!viewer) return;
   select(null);
+  closeLeaderboard();
+  resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
 
   const currentScene = viewer.getWorldId();
-  const targetMode = currentScene === 'world-finals' ? 'drag' : 'spa';
+  const targetMode = currentScene === 'tai-hang' ? 'street' : 'spa';
 
   if (targetMode === 'spa' && currentScene !== 'spa') {
     const ok = await switchWorldWithFeedback('spa');
@@ -609,6 +763,7 @@ async function enterDriveMode() {
 
   const started = viewer.startDrive(targetMode);
   if (!started) return;
+  syncCameraButton();
   stage.dataset.drive = targetMode;
   stage.classList.add('is-driving');
   stage.classList.remove('is-overview');
@@ -624,6 +779,7 @@ function exitDriveMode() {
   driveInput.wheelSteer = 0;
   pedalGas.classList.remove('is-pressed');
   pedalBrake.classList.remove('is-pressed');
+  resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
   stage.classList.remove('is-driving');
@@ -635,13 +791,34 @@ function exitDriveMode() {
 driveToggle.addEventListener('click', () => {
   enterDriveMode().catch(console.error);
 });
+leaderboardToggle.addEventListener('click', () => openLeaderboard());
+lbCloseBtn.addEventListener('click', closeLeaderboard);
+lbRefreshBtn.addEventListener('click', () => {
+  void refreshLeaderboard();
+});
+leaderboardModal.addEventListener('click', (event) => {
+  if (event.target === leaderboardModal) closeLeaderboard();
+});
+spaScoreForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void handleScoreSubmit({
+    inputEl: spaDriverInput,
+    buttonEl: spaSubmitScoreBtn,
+    statusEl: spaSubmitStatus,
+    metrics: latestSpaMetrics,
+  });
+});
+finishLeaderboardBtn.addEventListener('click', () => openLeaderboard());
+driveCameraBtn.addEventListener('click', toggleFirstPersonView);
 driveExitBtn.addEventListener('click', exitDriveMode);
 finishExitBtn.addEventListener('click', exitDriveMode);
 driveRestartBtn.addEventListener('click', () => {
+  resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
   viewer?.restartDrive();
 });
 finishRetryBtn.addEventListener('click', () => {
+  resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
   viewer?.restartDrive();
 });
@@ -651,19 +828,23 @@ driveMuteBtn.addEventListener('click', () => {
   driveMuteBtn.innerHTML = isAudioMuted ? volumeOffIcon : volumeOnIcon;
 });
 
-dragLaunchBtn.addEventListener('click', () => {
-  if (!viewer || viewer.getDriveMode() !== 'drag') return;
-  if (dragLaunchBtn.classList.contains('is-fault') || dragBtnTitle.textContent === '再来一次') {
-    viewer.restartDrive();
+// ===== 全局键盘监听（Esc、上帝视角 WASD、驾驶方向盘/油门/刹车） =====
+window.addEventListener('keydown', (event) => {
+  const isEditing = event.target instanceof HTMLElement && Boolean(event.target.closest('input, textarea'));
+  if (isEditing) {
+    if (event.key === 'Escape') {
+      if (leaderboardOpen) closeLeaderboard();
+      else event.target.blur();
+    }
     return;
   }
-  viewer.triggerDragLaunch();
-});
 
-// ===== 全局键盘监听（Esc、上帝视角 WASD、驾驶方向盘/油门/刹车/Space 发射） =====
-window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (event.key === 'Escape') {
+    if (leaderboardOpen) {
+      closeLeaderboard();
+      return;
+    }
     if (viewer?.getDriveMode()) {
       exitDriveMode();
       return;
@@ -675,7 +856,11 @@ window.addEventListener('keydown', (event) => {
   }
 
   const mode = viewer?.getDriveMode();
-  if (mode === 'spa') {
+  if (mode && (key === 'v' || key === 'c')) {
+    if (!event.repeat) toggleFirstPersonView();
+    return;
+  }
+  if (mode === 'spa' || mode === 'street') {
     if (key === 'a' || event.key === 'ArrowLeft') {
       driveInput.keyLeft = true;
       syncDriveControls();
@@ -690,20 +875,9 @@ window.addEventListener('keydown', (event) => {
       driveInput.keyBrake = true;
       syncDriveControls();
     } else if (key === 'r') {
+      resetFinishSubmitStates();
+      driveFinishEl.classList.remove('is-visible');
       viewer.restartDrive();
-    }
-    return;
-  }
-
-  if (mode === 'drag') {
-    if (event.code === 'Space' || event.key === 'Enter') {
-      event.preventDefault();
-      if (event.repeat) return;
-      if (dragLaunchBtn.classList.contains('is-fault') || dragBtnTitle.textContent === '再来一次') {
-        viewer.restartDrive();
-      } else {
-        viewer.triggerDragLaunch();
-      }
     }
     return;
   }
@@ -719,6 +893,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('keyup', (event) => {
+  if (event.target instanceof HTMLElement && event.target.closest('input, textarea')) return;
   const key = event.key.toLowerCase();
   if (key === 'w' || event.key === 'ArrowUp') {
     roamKeys.w = false;
@@ -752,7 +927,9 @@ function fallback(error) {
   viewer = null;
   select(null);
   scenePickerApi?.disable();
+  festivalUi?.disable();
   driveToggle.hidden = true;
+  leaderboardToggle.hidden = true;
   overviewToggle.hidden = true;
   assemblyToggle.hidden = false;
   stage.classList.remove('is-ready', 'is-overview', 'is-driving');
@@ -798,9 +975,19 @@ async function start() {
 
   assemblyToggle.hidden = false;
   driveToggle.hidden = false;
+  leaderboardToggle.hidden = false;
   overviewToggle.hidden = false;
   scenePickerApi = initScenePicker(stage, switchWorldWithFeedback, (id) => {
     syncDriveButtonLabel(id);
+  });
+  festivalUi = initFestivalUi({
+    stage,
+    getViewer: () => viewer,
+    switchWorld: switchWorldWithFeedback,
+    syncScene: (id) => scenePickerApi?.syncScene(id),
+    enterOverview: () => {
+      if (!overview) overviewToggle.click();
+    },
   });
 
   setLoadProgress(1, '准备就绪');

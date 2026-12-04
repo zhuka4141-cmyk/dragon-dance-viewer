@@ -1,232 +1,8 @@
 import * as THREE from 'three';
-import { getLampGlowTexture } from './spa-enhance.js';
-
-/**
- * 为 2022 世界总决赛微缩赛道的 5 盏实体起跑红灯、3 盏终点绿灯与背光计时大屏创建动态控制器。
- * 直接按材质名定位 red signal lens 子网格，彻底解决 GLTFLoader 多 primitive 拆组导致灯不亮的问题。
- */
-function createWorldFinalsDragRig(scene) {
-  scene.updateMatrixWorld(true);
-  const foundStartLamps = [];
-  const foundFinishLamps = [];
-  let displayMaterial = null;
-  const glowTex = getLampGlowTexture();
-  const box = new THREE.Box3();
-  const center = new THREE.Vector3();
-
-  scene.traverse((node) => {
-    if (!node.isMesh) return;
-    const mats = Array.isArray(node.material) ? node.material : [node.material];
-
-    mats.forEach((m, i) => {
-      if (!m) return;
-      const mName = m.name || '';
-      if (/red.?signal.?lens/i.test(mName)) {
-        const cloned = m.clone();
-        cloned.color.setHex(0x280909);
-        cloned.emissive = new THREE.Color(0xff1e0e);
-        cloned.emissiveIntensity = 0;
-        cloned.roughness = 0.2;
-        if (Array.isArray(node.material)) {
-          const nextMats = [...node.material];
-          nextMats[i] = cloned;
-          node.material = nextMats;
-        } else {
-          node.material = cloned;
-        }
-        box.setFromObject(node);
-        box.getCenter(center);
-
-        // 挂载紧贴灯罩正前方的真实 LED 柔光光晕
-        let glowMat = null;
-        if (glowTex) {
-          glowMat = new THREE.SpriteMaterial({
-            map: glowTex,
-            color: center.z < 10 ? 0xff2814 : 0x26ff84,
-            transparent: true,
-            opacity: 0,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            depthTest: true,
-          });
-          const sprite = new THREE.Sprite(glowMat);
-          sprite.position.set(center.x, center.y, center.z - 0.009);
-          sprite.scale.set(0.056, 0.056, 1);
-          scene.add(sprite);
-        }
-
-        const entry = { x: center.x, y: center.y, z: center.z, mat: cloned, glowMat };
-        if (center.z < 10) foundStartLamps.push(entry);
-        else foundFinishLamps.push(entry);
-      } else if (/backlit.?timing.?display/i.test(mName)) {
-        const cloned = m.clone();
-        if (Array.isArray(node.material)) {
-          const nextMats = [...node.material];
-          nextMats[i] = cloned;
-          node.material = nextMats;
-        } else {
-          node.material = cloned;
-        }
-        displayMaterial = cloned;
-      }
-    });
-  });
-
-  // 从面对发车门 (-Z 看向 +Z) 的视觉左到右排序：+X 在左，-X 在右，故按 x 降序排 0..4！
-  foundStartLamps.sort((a, b) => b.x - a.x);
-  foundFinishLamps.sort((a, b) => b.x - a.x);
-
-  // 发车门红光点光源，亮灯时把真实红光映照到龙门架与赛车前翼
-  const startGlowLight = new THREE.PointLight(0xff2210, 0, 1.3, 2);
-  startGlowLight.position.set(-0.073, 0.275, 0.42);
-  scene.add(startGlowLight);
-
-  let canvas = null;
-  let ctx = null;
-  let texture = null;
-  if (typeof document !== 'undefined' && displayMaterial) {
-    canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 576;
-    ctx = canvas.getContext('2d');
-    texture = new THREE.CanvasTexture(canvas);
-    texture.flipY = false;
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    displayMaterial.map = texture;
-    displayMaterial.emissiveMap = texture;
-    displayMaterial.emissive = new THREE.Color(0xffffff);
-    displayMaterial.emissiveIntensity = 0.92;
-    displayMaterial.roughness = 0.32;
-    displayMaterial.needsUpdate = true;
-  }
-
-  function drawDisplay({
-    title = 'SET!',
-    titleColor = '#f4f6f8',
-    reaction = '',
-    race = '',
-    total = '',
-    avgSpeed = '',
-    peakSpeed = '',
-    jumpStart = false,
-  } = {}) {
-    if (!ctx || !texture) return;
-    const w = canvas.width;
-    const h = canvas.height;
-
-    ctx.fillStyle = '#14171c';
-    ctx.fillRect(0, 0, w, h);
-
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.15, 20, w * 0.5, h * 0.5, w * 0.65);
-    grad.addColorStop(0, '#232933');
-    grad.addColorStop(1, '#111419');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = jumpStart ? '#ff4a3d' : titleColor;
-    ctx.font = '800 72px system-ui, -apple-system, Arial, sans-serif';
-    ctx.fillText(title, w * 0.5, 68);
-
-    const drawColumn = (cx, colTitle, rows, active) => {
-      ctx.fillStyle = active ? '#ffbe7d' : '#b7c3d0';
-      ctx.font = '700 32px system-ui, -apple-system, Arial, sans-serif';
-      ctx.fillText(colTitle, cx, 134);
-
-      rows.forEach(([label, value], i) => {
-        const yLabel = 186 + i * 124;
-        const boxY = yLabel + 22;
-        const boxW = 368;
-        const boxH = 74;
-
-        ctx.fillStyle = '#e5ebf2';
-        ctx.font = '700 26px system-ui, -apple-system, Arial, sans-serif';
-        ctx.fillText(label, cx, yLabel);
-
-        ctx.fillStyle = '#0c0f13';
-        ctx.fillRect(cx - boxW / 2, boxY, boxW, boxH);
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = active ? '#e22a2a' : '#8a2323';
-        ctx.strokeRect(cx - boxW / 2, boxY, boxW, boxH);
-
-        if (value) {
-          ctx.fillStyle = jumpStart && active ? '#ff4a3d' : '#ff5538';
-          ctx.font = '800 44px "JetBrains Mono", Consolas, monospace';
-          ctx.fillText(value, cx, boxY + boxH * 0.53);
-        }
-      });
-    };
-
-    drawColumn(
-      w * 0.27,
-      'DRAGON DANCE',
-      [
-        ['REACTION TIME', reaction],
-        ['RACE TIME', race],
-        ['TOTAL RACE TIME', total],
-      ],
-      true,
-    );
-    drawColumn(
-      w * 0.73,
-      'PERFORMANCE',
-      [
-        ['AVERAGE SPEED', avgSpeed],
-        ['PEAK SPEED', peakSpeed],
-        ['TRACK LENGTH', avgSpeed ? '20.00 m' : ''],
-      ],
-      false,
-    );
-
-    texture.needsUpdate = true;
-  }
-
-  drawDisplay({ title: 'SET!' });
-
-  return {
-    setStartLights(litCount, flashRed = false) {
-      foundStartLamps.forEach((lamp, i) => {
-        const lit = i < litCount;
-        lamp.mat.color.setHex(lit ? (flashRed ? 0xff4c24 : 0xff2c14) : 0x280909);
-        lamp.mat.emissive.setHex(flashRed ? 0xff3c14 : 0xff1608);
-        lamp.mat.emissiveIntensity = lit ? (flashRed ? 9.5 : 8.0) : 0;
-        lamp.mat.toneMapped = !lit;
-        if (lamp.glowMat) {
-          lamp.glowMat.opacity = lit ? 0.95 : 0;
-        }
-      });
-      startGlowLight.intensity = litCount > 0 ? 0.22 + litCount * 0.22 : 0;
-    },
-    setFinishLights(on) {
-      foundFinishLamps.forEach((lamp) => {
-        lamp.mat.color.setHex(on ? 0x32ff8a : 0x280909);
-        lamp.mat.emissive.setHex(0x1eff78);
-        lamp.mat.emissiveIntensity = on ? 7.5 : 0;
-        lamp.mat.toneMapped = !on;
-        if (lamp.glowMat) {
-          lamp.glowMat.opacity = on ? 0.92 : 0;
-        }
-      });
-    },
-    updateDisplay: drawDisplay,
-    displayCamera: {
-      eye: [-0.0735, 0.226, 0.142],
-      target: [-0.0735, 0.203, 0.502],
-      fov: 40,
-    },
-    startCamera: {
-      eye: [0.16, 0.185, -0.34],
-      target: [-0.04, 0.165, 0.5],
-      fov: 45,
-    },
-  };
-}
 
 const worlds = {
   'tai-hang': {
-    load: () => import('./worlds/tai-hang.js').then(({ createTaiHang }) => ({ group: createTaiHang() })),
+    load: () => import('./worlds/tai-hang.js').then(({ createTaiHang }) => createTaiHang()),
     sky: 0xb9cbd4,
     skyTop: 0x628eb5,
     skyHorizon: 0xd4dfe6,
@@ -234,16 +10,33 @@ const worlds = {
     hemiSky: 0xd8ecff,
     hemiGround: 0x6e5f4f,
     clouds: 0.36,
-    fog: [24, 76],
+    fog: [4.0, 14.5],
     sunlight: 0xfff0d7,
     light: [2.4, 4.8, 2.2],
-    roamBounds: { minX: -16, maxX: 16, minZ: -20, maxZ: 14 },
+    closeDirection: [0.16, 0.25, 0.95],
+    roamBounds: { minX: -4, maxX: 3.6, minZ: -5.6, maxZ: 2.8 },
     overview: {
-      eye: [2.4, 1.8, 4.7],
-      target: [-2.4, 2.4, -5.7],
-      fov: 53,
-      portraitEye: [2, 2.7, 6.1],
-      maxDistance: 35,
+      eye: [5.5, 4.2, 6.5],
+      target: [-0.2, 0, -1.6],
+      fov: 50,
+      portraitEye: [4, 7, 9],
+      maxDistance: 18,
+    },
+    night: {
+      sky: 0x0b0d16,
+      skyTop: 0x05070f,
+      skyHorizon: 0x2a1c22,
+      skyGround: 0x0b0a0c,
+      hemiSky: 0x2a3550,
+      hemiGround: 0x1a1410,
+      sunlight: 0x9fb4ff,
+      light: [-2.2, 4.6, 1.6],
+      fog: [2.5, 12],
+      clouds: 0,
+      hemiIntensity: 0.14,
+      sunIntensity: 0.35,
+      rimIntensity: 0.18,
+      exposure: 1.3,
     },
   },
   spa: {
@@ -274,42 +67,6 @@ const worlds = {
       maxDistance: 165,
     },
   },
-  'world-finals': {
-    estimatedBytes: 2_350_000,
-    load: async (loader, onProgress) => {
-      const [{ scene }, { createWorldFinalsHall }] = await Promise.all([
-        loader.loadAsync('./assets/world-finals.glb', onProgress),
-        import('./worlds/world-finals-hall.js'),
-      ]);
-      scene.traverse((node) => {
-        if (!node.isMesh) return;
-        node.receiveShadow = true;
-        if (/outer.guard|centre.divider/i.test(node.name)) node.userData.cameraOccluder = true;
-      });
-      const dragRig = createWorldFinalsDragRig(scene);
-      scene.add(createWorldFinalsHall());
-      return { group: scene, dragRig };
-    },
-    sky: 0x8c949a,
-    skyTop: 0x5c6773,
-    skyHorizon: 0x9aa4ae,
-    skyGround: 0x3e454d,
-    hemiSky: 0xe6eff8,
-    hemiGround: 0x4b5058,
-    clouds: 0.0,
-    fog: [36, 92],
-    sunlight: 0xfff8ec,
-    light: [1.9, 5, 2.8],
-    closeElevation: 0.46,
-    roamBounds: { minX: -18, maxX: 18, minZ: -12, maxZ: 32 },
-    overview: {
-      eye: [12, 10, -10],
-      target: [-0.074, -0.15, 8.1],
-      fov: 46,
-      portraitEye: [4, 21, -8.5],
-      maxDistance: 48,
-    },
-  },
 };
 
 export function createWorldLoader(loader) {
@@ -332,9 +89,11 @@ export function createWorldLoader(loader) {
             group,
             occluders,
             track: result.track ?? null,
-            dragRig: result.dragRig ?? null,
             startGantry: result.startGantry ?? null,
             legendGroup: result.legendGroup ?? null,
+            drive: result.drive ?? null,
+            colliders: result.colliders ?? null,
+            createFestival: result.createFestival ?? null,
           };
         })
         .catch((error) => {

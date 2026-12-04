@@ -50,10 +50,7 @@
     <div class="scene-tools">
       <button id="drive-toggle" class="tool-button tool-accent" type="button" hidden aria-label="开始驾驶" title="开始驾驶">
         <span class="btn-icon" aria-hidden="true"></span>
-        <span class="btn-text-swap">
-          <span class="swap-a">开始驾驶</span>
-          <span class="swap-b">开始发车</span>
-        </span>
+        <span>开始驾驶</span>
       </button>
       <button id="assembly-toggle" class="tool-button" type="button" hidden aria-pressed="true">
         <span class="btn-text-swap">
@@ -61,6 +58,7 @@
           <span class="swap-b">展开零件</span>
         </span>
       </button>
+      <button id="leaderboard-toggle" class="tool-button icon-only" type="button" aria-label="排行榜" title="排行榜" hidden></button>
       <button id="overview-toggle" class="tool-button icon-only" type="button" aria-label="场景全景" title="场景全景" aria-pressed="false" hidden>
         <span class="icon-swap">
           <span class="icon-a" aria-hidden="true"></span>
@@ -136,6 +134,7 @@
             <div id="hud-progress-fill" class="hud-progress-fill"></div>
           </div>
           <div class="drive-actions">
+            <button id="drive-camera" class="drive-view-btn" type="button" aria-pressed="false" title="切换第一/第三人称视角 (V)">1P 视角</button>
             <button id="drive-mute" class="drive-mini-btn" type="button" aria-label="切换声音" title="切换声音"></button>
             <button id="drive-restart" class="drive-mini-btn" type="button" aria-label="重新发车" title="重新发车"></button>
             <button id="drive-exit" class="drive-exit-btn" type="button">退出驾驶</button>
@@ -191,15 +190,6 @@
         </div>
       </div>
 
-      <!-- 世界总决赛 STEM Racing 20m CO₂ 竞速发射台 -->
-      <div id="drag-controls" class="drag-controls">
-        <p id="drag-status-text" class="drag-status-text">等待五红灯依次亮起后熄灭，立即点击发射</p>
-        <button id="drag-launch-btn" class="drag-launch-btn" type="button">
-          <strong id="drag-btn-title">准备发车</strong>
-          <span id="drag-btn-sub">灭灯瞬间点击或按 Space</span>
-        </button>
-      </div>
-
       <!-- 斯帕完赛成绩浮层 -->
       <div id="drive-finish" class="drive-finish" aria-hidden="true">
         <div class="finish-card">
@@ -210,11 +200,37 @@
             <div><span>平均时速</span><strong id="finish-avg-speed">0 km/h</strong></div>
             <div><span>最高时速</span><strong id="finish-max-speed">0 km/h</strong></div>
           </div>
+          <form id="spa-score-form" class="finish-submit">
+            <div class="finish-submit-row">
+              <input id="spa-driver-input" type="text" maxlength="20" autocomplete="nickname" placeholder="输入车手昵称上榜" aria-label="车手昵称">
+              <button id="spa-submit-score" class="finish-submit-btn" type="submit">上传成绩</button>
+            </div>
+            <p id="spa-submit-status" class="submit-status" role="status" aria-live="polite"></p>
+          </form>
           <div class="finish-actions">
             <button id="finish-retry" class="finish-primary" type="button">再来一圈</button>
-            <button id="finish-exit" class="finish-secondary" type="button">返回 3D 查看</button>
+            <button id="finish-leaderboard" class="finish-secondary" type="button">排行榜</button>
+            <button id="finish-exit" class="finish-secondary finish-span-2" type="button">返回 3D 查看</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 斯帕赛道竞速排行榜弹窗 -->
+    <div id="leaderboard-modal" class="leaderboard-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="lb-title">
+      <div class="leaderboard-card">
+        <div class="lb-head">
+          <div class="lb-title-wrap">
+            <span class="lb-eyebrow">SPA-FRANCORCHAMPS · 1 LAP</span>
+            <h2 id="lb-title">斯帕赛道排行榜</h2>
+          </div>
+          <div class="lb-head-actions">
+            <button id="lb-refresh" class="drive-mini-btn" type="button" aria-label="刷新榜单" title="刷新榜单"></button>
+            <button id="lb-close" class="lb-close-btn" type="button" aria-label="关闭排行榜">×</button>
+          </div>
+        </div>
+        <div id="lb-list" class="lb-list" role="region" aria-live="polite"></div>
+        <p id="lb-footnote" class="lb-footnote"></p>
       </div>
     </div>
   </main>

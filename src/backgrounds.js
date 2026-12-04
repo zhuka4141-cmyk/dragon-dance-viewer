@@ -5,23 +5,17 @@ const scenes = [
   {
     id: 'tai-hang',
     name: '大坑书馆街',
-    label: '火龍文化館 · 实景重建',
+    label: '大坑街区 · 1:24 可驾驶 / 舞火龍',
     author: 'Lord Jaraxxus',
     source: 'https://commons.wikimedia.org/wiki/Special:Redirect/page/136962680',
     license: 'CC BY-SA 4.0',
     licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
   },
   {
-    id: 'world-finals',
-    name: '2022 世界总决赛微缩赛道',
-    label: 'F1 in Schools · 20m CO₂ 竞速赛道',
-    credit: '赛道与标识来自你提供的 STEP 和贴图',
-  },
-  {
     id: 'spa',
     name: '斯帕-弗朗科尔尚赛道',
     label: 'F1 比利时大奖赛 · 1:24 全赛道',
-    credit: '真实比例 1:24 斯帕全赛道微缩模型（支持 350 km/h F1 单圈驾驶）',
+    credit: '真实比例 1:24 斯帕全赛道微缩模型（支持无上限极速 F1 单圈竞速）',
   },
 ];
 

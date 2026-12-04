@@ -24,8 +24,9 @@
 
 | 位置 | 职责 |
 |---|---|
-| [index.html](index.html)、[main.js](src/main.js)、[style.css](src/style.css) | 全屏界面、控件、介绍浮层和静态图回退。 |
-| [viewer.js](src/viewer.js) | WebGL 渲染器、镜头、灯光阴影、场景切换、射线拾取和零件淡化。 |
+| [index.html](index.html)、[main.js](src/main.js)、[style.css](src/style.css) | 全屏界面、控件、介绍浮层、静态图回退与双模式排行榜弹窗。 |
+| [viewer.js](src/viewer.js) | WebGL 渲染器、镜头、第一/三人称驾驶视角、灯光阴影、场景切换、射线拾取和零件淡化。 |
+| [leaderboard.js](src/leaderboard.js)、[202612040001_race_leaderboard.sql](supabase/migrations/202612040001_race_leaderboard.sql) | 区分「真实赛道 · 斯帕」与「20m 赛道 · Track」的跨电脑 Supabase 云端排行榜与本地回退。 |
 | [worlds.js](src/worlds.js)、[backgrounds.js](src/backgrounds.js) | 场景注册和按需加载、视角预设、场景选择菜单与素材署名。`backgrounds.js` 是历史命名，现在不负责照片背景。 |
 | [tai-hang.js](src/worlds/tai-hang.js)、[spa-circuit.js](src/worlds/spa-circuit.js)、[world-finals-hall.js](src/worlds/world-finals-hall.js) | 大坑街景、斯帕写实全赛道、微缩赛道展馆的 3D 几何。 |
 | [spa-circuit.json](public/assets/spa-circuit.json)、[build-spa-data.mjs](scripts/build-spa-data.mjs) | 约 129 KB 斯帕中心线与地形网格数据；再生成可执行 `node scripts/build-spa-data.mjs`。 |
@@ -58,4 +59,11 @@ pnpm preview --host 127.0.0.1 --port 4177 --strictPort
 
 ## 可直接给接手 Agent 的指令
 
-> 先读这份交接文档，在现有 `DragonDance/viewer` 上继续，不另起项目。我的下一项改动是：〔填写需求〕。保留三处真实 3D 环境、17 件拆装、轮胎落地、跟随零件的标注、悬停火焰和未选件 5% 不透明度，除非我明确要求改动。不要修改原始 Blender/STEP，也不要未经授权上传或发布。完成后跑落地测试和生产构建，并在桌面和手机尺寸的浏览器中验证这次实际改动。
+## 2026-12-04 更新说明
+
+- **贴图重绘（去 STEM 贴纸 + 延续金龙鳞纹）**：新增 `scripts/repaint-dragon-shell.mjs`，直接解压缩 `public/assets/dragon.glb` 的 `shell` meshopt 网格并将 `../work/art/55.png` 按实地烘焙光照渐变续画到 `images[17]` 左右侧舱，彻底去除 `STEM Racing` 贴纸并保留龙鳞纹与底边细节。
+- **场景精简**：移除 20m `world-finals` / `drag` 赛道资产、加载器、发射台 HUD 与音频逻辑，仅保留 `tai-hang`（含书馆街自由驾驶 `street`）与 `spa`（1:24 F1 单圈驾驶）。
+- **斯帕单模式跨设备排行榜**：重构 `supabase/migrations/202612040001_race_leaderboard.sql` 与 `src/leaderboard.js`，去掉 `track` 标签与分支，统一记录斯帕单圈用时、最高时速与均速（支持 2500 km/h 以下无上限高极速成绩校验）。
+- **驾驶手感和视角升级**：`src/spa-drive.js` 移除前向硬限速，采用幂律递减净推力实现无上限且越快提升越慢的真实加速曲线；为斯帕与大坑自由驾驶加入怠速 Auto-Hold 与相机去噪/静止零阴影重绘，消除静止微抖；1P 视角自动隐藏 `helmet` 并下探至 `y = 0.0345, z = 0.018`（Halo 下方真实 F1 车手眼高）。
+
+> 先读这份交接文档，在现有 `DragonDance/viewer` 上继续，不另起项目。我的下一项改动是：〔填写需求〕。保留两处真实 3D 环境（大坑与斯帕）、17 件拆装、轮胎落地、跟随零件的标注、悬停火焰和未选件 5% 不透明度，除非我明确要求改动。不要修改原始 Blender/STEP，也不要未经授权上传或发布。完成后跑落地测试和生产构建，并在桌面和手机尺寸的浏览器中验证这次实际改动。
