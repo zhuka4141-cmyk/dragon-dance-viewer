@@ -104,12 +104,6 @@ export function initScenePicker(stage, setWorld, onSceneChange) {
   trigger.hidden = false;
 
   return {
-    syncScene(id) {
-      const scene = scenes.find((entry) => entry.id === id);
-      if (!scene) return;
-      stage.dataset.scene = scene.id;
-      showCurrent(scene);
-    },
     disable() {
       request++;
       options.removeAttribute('aria-busy');

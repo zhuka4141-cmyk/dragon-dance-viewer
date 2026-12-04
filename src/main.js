@@ -290,6 +290,7 @@ function select(id, hit) {
 
 // ===== 场景切换柔和雾化过渡与大文件加载提示 =====
 let worldTransitionTimer = 0;
+let worldSwitchRequest = 0;
 function showWorldLoadOverlay(text, ratio = 0) {
   sceneLoadLabel.textContent = text;
   sceneLoadFill.style.transform = `scaleX(${Math.max(0.05, Math.min(1, ratio)).toFixed(3)})`;
@@ -318,12 +319,12 @@ function syncDriveButtonLabel(sceneId) {
 
 async function switchWorldWithFeedback(id) {
   if (!viewer) return false;
-  if (viewer.getWorldId() === id) return true;
+  const request = ++worldSwitchRequest;
+  driveToggle.disabled = true;
   const needsDownload = id === 'spa';
-  let showedOverlay = false;
   const delayId = needsDownload
     ? setTimeout(() => {
-        showedOverlay = true;
+        if (request !== worldSwitchRequest) return;
         showWorldLoadOverlay('正在加载斯帕 1:24 真实全赛道', 0.08);
       }, 140)
     : 0;
@@ -331,18 +332,19 @@ async function switchWorldWithFeedback(id) {
     const ok = await viewer.setWorld(id, {
       onWorldProgress(ratio) {
         clearTimeout(delayId);
-        showedOverlay = true;
+        if (request !== worldSwitchRequest) return;
         showWorldLoadOverlay(`加载斯帕全赛道 ${Math.round(ratio * 100)}%`, ratio);
       },
     });
-    clearTimeout(delayId);
-    if (showedOverlay) hideWorldLoadOverlay();
+    if (request !== worldSwitchRequest) return false;
     if (ok) syncDriveButtonLabel(id);
     return ok;
-  } catch (err) {
+  } finally {
     clearTimeout(delayId);
-    if (showedOverlay) hideWorldLoadOverlay();
-    throw err;
+    if (request === worldSwitchRequest) {
+      if (sceneLoadPill.classList.contains('is-visible')) hideWorldLoadOverlay();
+      driveToggle.disabled = false;
+    }
   }
 }
 
@@ -710,7 +712,7 @@ function updateDriveTelemetry(data) {
 }
 
 async function enterDriveMode() {
-  if (!viewer) return;
+  if (!viewer || driveToggle.disabled) return;
   select(null);
   closeLeaderboard();
   resetFinishSubmitStates();
@@ -719,13 +721,6 @@ async function enterDriveMode() {
 
   const currentScene = viewer.getWorldId();
   const targetMode = currentScene === 'tai-hang' ? 'street' : 'spa';
-
-  if (targetMode === 'spa' && currentScene !== 'spa') {
-    const ok = await switchWorldWithFeedback('spa');
-    if (!ok) return;
-    scenePickerApi?.syncScene('spa');
-  }
-
   const started = viewer.startDrive(targetMode);
   if (!started) return;
   syncCameraButton();

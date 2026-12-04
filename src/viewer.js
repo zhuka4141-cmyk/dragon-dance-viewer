@@ -735,11 +735,17 @@ export async function createViewer(container, parts, events) {
       worldFade.value = Math.min(0.86, worldFade.value + dt * 5.2);
       events.onWorldTransition?.(worldFade.value);
       if (worldFade.value >= 0.85) {
-        if (worldFade.pending) {
-          swapWorldGroup(worldFade.pending, false);
-          worldFade.pending = null;
-        }
+        const pending = worldFade.pending;
+        worldFade.pending = null;
         worldFade.phase = 'out';
+        if (pending) {
+          try {
+            swapWorldGroup(pending.nextWorld, false);
+            pending.resolve(true);
+          } catch (error) {
+            pending.reject(error);
+          }
+        }
       }
       return true;
     }
@@ -752,6 +758,13 @@ export async function createViewer(container, parts, events) {
     }
     events.onWorldTransition?.(worldFade.value);
     return true;
+  }
+
+  function cancelPendingWorld() {
+    if (!worldFade.pending) return;
+    worldFade.pending.resolve(false);
+    worldFade.pending = null;
+    worldFade.phase = 'out';
   }
 
   function stepOverviewRoam(dt) {
@@ -1150,6 +1163,7 @@ export async function createViewer(container, parts, events) {
   renderer.domElement.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     lost = true;
+    cancelPendingWorld();
     audio.stopEngine();
     events.onContextLost();
   });
@@ -1245,10 +1259,12 @@ export async function createViewer(container, parts, events) {
     },
     async setWorld(id, { immediate = false, onWorldProgress } = {}) {
       const request = ++worldRequest;
+      cancelPendingWorld();
       if (world?.id === id) return true;
       const estimated = getWorldEstimatedBytes(id);
       const isInitial = !world || immediate;
       const loaded = await loadWorld(id, (progress) => {
+        if (request !== worldRequest || lost) return;
         const ratio = normalizeLoadProgress(progress.loaded, progress.total, estimated || 2_000_000);
         if (isInitial) {
           reportProgress(0.86 + ratio * 0.1, '构建默认三维场景');
@@ -1266,10 +1282,11 @@ export async function createViewer(container, parts, events) {
         invalidate();
         return true;
       }
-      worldFade.pending = nextWorld;
-      worldFade.phase = 'in';
-      invalidate();
-      return true;
+      return new Promise((resolve, reject) => {
+        worldFade.pending = { nextWorld, resolve, reject };
+        worldFade.phase = 'in';
+        invalidate();
+      });
     },
     setOverview(next, { immediate = false } = {}) {
       if (!world || overview === next || driveMode) return;
