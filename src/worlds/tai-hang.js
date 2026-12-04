@@ -7,6 +7,7 @@ import {
   STREETS,
   TAI_HANG_SCALE,
   TEMPLE,
+  toSceneBuildingBoxes,
   toSceneStreets,
 } from './tai-hang-layout.js';
 
@@ -1350,6 +1351,7 @@ export function createTaiHang() {
       streets: toSceneStreets(),
       spawn: { x: 0, z: 0, yaw: 0 },
     },
+    colliders: toSceneBuildingBoxes(),
     createFestival,
   };
 }
