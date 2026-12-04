@@ -1713,6 +1713,9 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
   const bayGlassItems = [];
   const bayRoofItems = [];
   const bayTrimItems = [];
+  const doorRibs = [];
+  const windowFrames = [];
+  const pitLamps = [];
 
   for (let b = 0; b < bayCount; b++) {
     const sMid = bldgS0 + bayLen * (b + 0.5);
@@ -1761,20 +1764,51 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
       sy: 0.024,
       sz: bayLen + 0.02,
     });
+    const panes = Math.max(4, Math.round(bayLen / 0.22));
+    for (let j = 0; j <= panes; j++) {
+      const along = (j / panes - 0.5) * bayLen * 0.94;
+      windowFrames.push({
+        x: cx - sp.rx * 0.195 + Math.sin(yaw) * along,
+        y: baseY + 0.28,
+        z: cz - sp.rz * 0.195 + Math.cos(yaw) * along,
+        ry: yaw,
+        sx: 0.007,
+        sy: 0.114,
+        sz: 0.006,
+      });
+    }
+    for (const level of [0.226, 0.271, 0.335]) {
+      windowFrames.push({
+        x: cx - sp.rx * 0.196, y: baseY + level, z: cz - sp.rz * 0.196,
+        ry: yaw, sx: 0.008, sy: 0.006, sz: bayLen * 0.94,
+      });
+    }
 
     // 一层车库门格（每 0.25 m 一格）
     const doorsInBay = Math.max(2, Math.round(bayLen / 0.25));
     for (let d = 0; d < doorsInBay; d++) {
       const sd = bldgS0 + bayLen * b + (bayLen * (d + 0.5)) / doorsInBay;
       const spd = curveData.sampleAtS(sd);
+      const doorYaw = Math.atan2(spd.tx, spd.tz);
+      const doorWidth = (bayLen / doorsInBay) * 0.78;
       bayDoorItems.push({
         x: spd.x + spd.rx * 0.918,
         y: spd.y - 0.012 + 0.075,
         z: spd.z + spd.rz * 0.918,
-        ry: Math.atan2(spd.tx, spd.tz),
+        ry: doorYaw,
         sx: 0.016,
         sy: 0.145,
-        sz: (bayLen / doorsInBay) * 0.78,
+        sz: doorWidth,
+      });
+      for (let j = 0; j < 9; j++) {
+        doorRibs.push({
+          x: spd.x + spd.rx * 0.909, y: spd.y + 0.004 + 0.014 * j, z: spd.z + spd.rz * 0.909,
+          ry: doorYaw, sx: 0.004, sy: 0.002, sz: doorWidth * 0.96,
+        });
+      }
+      pitLamps.push({
+        x: spd.x + spd.rx * 0.904, y: spd.y + 0.153, z: spd.z + spd.rz * 0.904,
+        ry: doorYaw, sx: 0.008, sy: 0.014, sz: 0.039,
       });
     }
   }
@@ -1798,6 +1832,15 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
   createInstanced(group, 'Pit glazing bands', boxGeo, glassMat, bayGlassItems, { castShadow: false });
   createInstanced(group, 'Pit roofs', boxGeo, roofMat, bayRoofItems, { castShadow: true });
   createInstanced(group, 'Pit fascia trims', boxGeo, trimMat, bayTrimItems, { castShadow: false });
+  createInstanced(group, 'Pit garage shutter ribs', boxGeo, new THREE.MeshStandardMaterial({
+    color: 0x343b40, roughness: 0.52, metalness: 0.42,
+  }), doorRibs);
+  createInstanced(group, 'Pit suite metal window frames', boxGeo, new THREE.MeshStandardMaterial({
+    color: 0x74878c, roughness: 0.44, metalness: 0.34,
+  }), windowFrames);
+  createInstanced(group, 'Pit garage light housings', boxGeo, new THREE.MeshStandardMaterial({
+    color: 0xcecabe, roughness: 0.56, emissive: 0x777269, emissiveIntensity: 0.17,
+  }), pitLamps);
 
   // 围场停放车队房车/卡车方块
   const truckItems = [];

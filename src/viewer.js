@@ -21,11 +21,33 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
   const positions = new Float32Array(count * 3);
   const velocities = new Float32Array(count * 3);
   const life = new Float32Array(count);
+  const duration = new Float32Array(count);
+  const colors = new Float32Array(count * 4).fill(1);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4).setUsage(THREE.DynamicDrawUsage));
+  const diameter = 48;
+  const mask = new Uint8Array(diameter * diameter * 4);
+  for (let y = 0; y < diameter; y++) {
+    for (let x = 0; x < diameter; x++) {
+      const u = (x + 0.5) / diameter * 2 - 1;
+      const v = (y + 0.5) / diameter * 2 - 1;
+      const edge = Math.max(0, 1 - u * u - v * v);
+      const variation = 0.78 + 0.14 * Math.sin(u * 7 + v * 5) + 0.08 * Math.cos(v * 14 - u * 4);
+      const alpha = Math.round(255 * edge ** 2.3 * variation);
+      const offset = (y * diameter + x) * 4;
+      mask[offset] = mask[offset + 1] = mask[offset + 2] = alpha;
+      mask[offset + 3] = 255;
+    }
+  }
+  const alphaMap = new THREE.DataTexture(mask, diameter, diameter);
+  alphaMap.magFilter = alphaMap.minFilter = THREE.LinearFilter;
+  alphaMap.needsUpdate = true;
   const material = new THREE.PointsMaterial({
     color,
     size,
+    alphaMap,
+    vertexColors: true,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -55,7 +77,7 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
     velocities[idx * 3] = vx;
     velocities[idx * 3 + 1] = vy;
     velocities[idx * 3 + 2] = vz;
-    life[idx] = ttl;
+    duration[idx] = life[idx] = ttl;
   }
 
   function step(dt, baseOpacity = 0.65, nextColor = null) {
@@ -66,7 +88,9 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
         positions[i * 3 + 1] = -999;
         continue;
       }
-      life[i] -= dt;
+      life[i] = Math.max(0, life[i] - dt);
+      const age = 1 - life[i] / duration[i];
+      colors[i * 4 + 3] = Math.min(1, age * 9) * (1 - age) ** 0.7;
       alive++;
       positions[i * 3] += velocities[i * 3] * dt;
       positions[i * 3 + 1] += velocities[i * 3 + 1] * dt;
@@ -75,6 +99,7 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
       velocities[i * 3 + 2] *= 1 - Math.min(1, dt * 3.5);
     }
     geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
     material.opacity = alive > 0 ? Math.min(baseOpacity, (alive / count) * baseOpacity * 1.8) : 0;
     if (alive === 0) points.visible = false;
     return alive > 0;
