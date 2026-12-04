@@ -61,7 +61,7 @@ function computeStreetGearAndRpm(speedKmh, throttle, reversing) {
 
 /**
  * 大坑 1:24 街区自由驾驶物理引擎（纯 JS）。
- * 支持多矩形交叉口通行、人行道/建筑贴墙滑动、倒车与动态火龙避让碰撞。
+ * 支持多矩形交叉口通行、人行道/建筑贴墙滑动与倒车。
  */
 export function createFreeDriveEngine({
   streets,
@@ -71,7 +71,6 @@ export function createFreeDriveEngine({
   const vmax = maxSpeedKmh / 3.6 / 24;
   const vRevMax = 25 / 3.6 / 24;
   const input = { steer: 0, throttle: 0, brake: 0 };
-  let obstacles = [];
 
   const state = {
     phase: 'driving',
@@ -97,7 +96,6 @@ export function createFreeDriveEngine({
     downshiftBlip: 0,
     elapsed: 0,
     bump: 0,
-    blockedByDragon: false,
     streetName: streets[0]?.name ?? '書館街 School Street',
   };
 
@@ -125,7 +123,6 @@ export function createFreeDriveEngine({
     state.downshiftBlip = 0;
     state.elapsed = 0;
     state.bump = 0;
-    state.blockedByDragon = false;
     state.streetName = pointInStreets(spawn.x, spawn.z, streets)?.name ?? streets[0]?.name ?? '';
   }
 
@@ -137,10 +134,6 @@ export function createFreeDriveEngine({
     input.brake = Math.max(0, Math.min(1, brake));
   }
 
-  function setObstacles(list) {
-    obstacles = Array.isArray(list) ? list : [];
-  }
-
   function step(rawDt) {
     const dt = clampDt(rawDt);
     if (dt === 0) return state;
@@ -149,7 +142,6 @@ export function createFreeDriveEngine({
     state.bump = Math.max(0, state.bump - dt * 2.8);
     state.shiftFlash = Math.max(0, state.shiftFlash - dt * 5);
     state.downshiftBlip = Math.max(0, state.downshiftBlip - dt * 4);
-    state.blockedByDragon = false;
 
     const prevGear = state.gear;
     let remaining = dt;
@@ -220,28 +212,6 @@ export function createFreeDriveEngine({
         state.bump = 1;
       }
 
-      // 4. 动态障碍物（舞火龍龙头/龙身/表演者）碰撞推离
-      for (let i = 0; i < obstacles.length; i++) {
-        const obs = obstacles[i];
-        const minDist = obs.r + 0.045;
-        const ox = state.x - obs.x;
-        const oz = state.z - obs.z;
-        const dist = Math.hypot(ox, oz);
-        if (dist < minDist) {
-          const nx = dist > 1e-6 ? ox / dist : -Math.sin(state.yaw);
-          const nz = dist > 1e-6 ? oz / dist : -Math.cos(state.yaw);
-          const pushX = obs.x + nx * minDist;
-          const pushZ = obs.z + nz * minDist;
-          if (carPoseValid(pushX, pushZ, state.yaw, streets)) {
-            state.x = pushX;
-            state.z = pushZ;
-          }
-          v *= 0.3;
-          state.bump = Math.max(state.bump, 0.55);
-          state.blockedByDragon = true;
-        }
-      }
-
       if (Math.abs(v) < 0.006 && input.throttle < 0.03 && input.brake < 0.03) {
         v = 0;
       }
@@ -278,5 +248,5 @@ export function createFreeDriveEngine({
     return state;
   }
 
-  return { state, setInput, setObstacles, step, reset };
+  return { state, setInput, step, reset };
 }

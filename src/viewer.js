@@ -234,7 +234,6 @@ export async function createViewer(container, parts, events) {
   const targetSunColor = new THREE.Color(0xfff0d7);
   const targetLightPos = new THREE.Vector3(1, 3, 2);
   const fogState = { near: 24, far: 76, targetNear: 24, targetFar: 76, targetClouds: 0.36 };
-  const lightGoals = { hemi: 0.72, sun: 2.05, rim: 0.62, exposure: 1.06 };
   scene.background = skyColor;
   scene.fog = new THREE.Fog(skyColor, fogState.near, fogState.far);
 
@@ -257,12 +256,6 @@ export async function createViewer(container, parts, events) {
   let firstPerson = false;
   let spaEngine = null;
   let streetEngine = null;
-  let festivalOn = false;
-  let festivalFollow = false;
-  let bloom = null;
-  const festivalFocus = new THREE.Vector3();
-  const lastFestivalFocus = new THREE.Vector3();
-  const focusDelta = new THREE.Vector3();
   let driveShadowPrimed = false;
   let prevLightsLit = 0;
   let prevDrivePhase = '';
@@ -414,10 +407,7 @@ export async function createViewer(container, parts, events) {
   const worldFade = { value: 0, phase: 'idle', pending: null };
 
   function applyWorldVisuals(loadedWorld, immediate) {
-    const cfg =
-      festivalOn && loadedWorld.config.night
-        ? { ...loadedWorld.config, ...loadedWorld.config.night }
-        : loadedWorld.config;
+    const cfg = loadedWorld.config;
     targetSkyColor.set(cfg.sky);
     targetSkyTop.set(cfg.skyTop ?? cfg.sky);
     targetSkyHorizon.set(cfg.skyHorizon ?? cfg.sky);
@@ -429,10 +419,6 @@ export async function createViewer(container, parts, events) {
     fogState.targetNear = cfg.fog[0];
     fogState.targetFar = cfg.fog[1];
     fogState.targetClouds = cfg.clouds ?? 0.35;
-    lightGoals.hemi = cfg.hemiIntensity ?? 0.72;
-    lightGoals.sun = cfg.sunIntensity ?? 2.05;
-    lightGoals.rim = cfg.rimIntensity ?? 0.62;
-    lightGoals.exposure = cfg.exposure ?? 1.06;
 
     if (immediate) {
       skyColor.copy(targetSkyColor);
@@ -444,14 +430,10 @@ export async function createViewer(container, parts, events) {
       skyDome.uniforms.cloudIntensity.value = fogState.targetClouds;
       hemi.color.copy(targetHemiSky);
       hemi.groundColor.copy(targetHemiGround);
-      hemi.intensity = lightGoals.hemi;
       scene.fog.color.copy(targetSkyHorizon);
       scene.fog.near = fogState.near = fogState.targetNear;
       scene.fog.far = fogState.far = fogState.targetFar;
       key.color.copy(targetSunColor);
-      key.intensity = lightGoals.sun;
-      rim.intensity = lightGoals.rim;
-      renderer.toneMappingExposure = lightGoals.exposure;
       key.position.copy(targetLightPos);
       key.target.position.set(0, 0, 0);
       key.target.updateMatrixWorld();
@@ -460,11 +442,6 @@ export async function createViewer(container, parts, events) {
 
   function swapWorldGroup(nextWorld, immediate) {
     const isFirstWorld = !world;
-    if (festivalOn) {
-      world?.festival?.setActive(false);
-      festivalOn = false;
-      festivalFollow = false;
-    }
     if (world) scene.remove(world.group);
     world = nextWorld;
     scene.add(world.group);
@@ -707,19 +684,6 @@ export async function createViewer(container, parts, events) {
       fogState.far = scene.fog.far = fogState.targetFar;
     }
 
-    const dampScalar = (cur, target, setFn) => {
-      if (Math.abs(cur - target) > 0.002) {
-        setFn(damp(cur, target, 6.5, dt));
-        active = true;
-      } else if (cur !== target) {
-        setFn(target);
-      }
-    };
-    dampScalar(hemi.intensity, lightGoals.hemi, (v) => { hemi.intensity = v; });
-    dampScalar(key.intensity, lightGoals.sun, (v) => { key.intensity = v; });
-    dampScalar(rim.intensity, lightGoals.rim, (v) => { rim.intensity = v; });
-    dampScalar(renderer.toneMappingExposure, lightGoals.exposure, (v) => { renderer.toneMappingExposure = v; });
-
     return active;
   }
 
@@ -939,7 +903,6 @@ export async function createViewer(container, parts, events) {
 
   function stepStreetDrive(dt) {
     if (!streetEngine) return false;
-    streetEngine.setObstacles(festivalOn && world?.festival ? world.festival.getObstacles() : []);
     const st = streetEngine.step(dt);
 
     audio.updateEngine({
@@ -1035,7 +998,6 @@ export async function createViewer(container, parts, events) {
       steerAngle: st.steerAngle,
       elapsed: st.elapsed,
       streetName: st.streetName,
-      blockedByDragon: st.blockedByDragon,
     });
     return true;
   }
@@ -1160,23 +1122,6 @@ export async function createViewer(container, parts, events) {
     if (stepAtmosphere(dt)) keepGoing = true;
     if (stepWorldFade(dt)) keepGoing = true;
 
-    if (festivalOn && world?.festival) {
-      world.festival.update(dt, camera, renderer);
-      if (festivalFollow && !driveMode) {
-        world.festival.getFocus(festivalFocus);
-        focusDelta.subVectors(festivalFocus, lastFestivalFocus);
-        controls.target.add(focusDelta);
-        camera.position.add(focusDelta);
-        if (hasUnclipped) unclippedCamPos.add(focusDelta);
-        if (cameraFlight) {
-          cameraFlight.eye.add(focusDelta);
-          cameraFlight.target.add(focusDelta);
-        }
-        lastFestivalFocus.copy(festivalFocus);
-      }
-      keepGoing = true;
-    }
-
     if (driveMode === 'spa') {
       if (stepSpaDrive(dt)) keepGoing = true;
     } else if (driveMode === 'street') {
@@ -1185,11 +1130,7 @@ export async function createViewer(container, parts, events) {
       keepGoing = true;
     }
 
-    if (festivalOn && bloom) {
-      bloom.render();
-    } else {
-      renderer.render(scene, camera);
-    }
+    renderer.render(scene, camera);
 
     if (!driveMode && hoverDirty && !isUserOrbiting) {
       hoverDirty = false;
@@ -1552,64 +1493,6 @@ export async function createViewer(container, parts, events) {
     setAudioMuted(muted) {
       audio.setMuted(muted);
       return audio.muted;
-    },
-    async setFestival(on) {
-      const next = Boolean(on);
-      if (next && worldFade.pending && worldFade.pending.id === 'tai-hang') {
-        swapWorldGroup(worldFade.pending, false);
-        worldFade.pending = null;
-        worldFade.phase = 'out';
-      }
-      if (!world?.createFestival) return false;
-      if (!next) {
-        festivalOn = false;
-        festivalFollow = false;
-        world.festival?.setActive(false);
-        applyWorldVisuals(world, false);
-        invalidate();
-        return false;
-      }
-      if (!world.festival) {
-        world.festival = await world.createFestival();
-      }
-      if (!bloom) {
-        const { createBloom } = await import('./festival-fx.js');
-        bloom = createBloom(renderer, scene, camera);
-      }
-      if (world?.id !== 'tai-hang' || lost) return false;
-      festivalOn = true;
-      festivalFollow = true;
-      world.festival.setActive(true);
-      world.festival.update(0, camera, renderer);
-      world.festival.getFocus(festivalFocus);
-      lastFestivalFocus.copy(festivalFocus);
-      if (!driveMode) {
-        startCameraFlight({
-          eye: festivalFocus.clone().add(new THREE.Vector3(-0.15, 0.44, 0.92)),
-          target: festivalFocus.clone(),
-          fov: 48,
-          near: 0.01,
-          minDistance: 0.12,
-          maxDistance: 18,
-          maxPolarAngle: Math.PI / 2 - 0.06,
-        });
-      }
-      applyWorldVisuals(world, false);
-      invalidate();
-      return true;
-    },
-    getFestivalState() {
-      if (!festivalOn || !world?.festival) return null;
-      return { ...world.festival.getState(), follow: festivalFollow };
-    },
-    setFestivalFollow(on) {
-      festivalFollow = Boolean(on);
-      if (festivalFollow && festivalOn && world?.festival) {
-        world.festival.getFocus(lastFestivalFocus);
-      }
-    },
-    setFestivalMuted(m) {
-      return world?.festival?.setMuted(m) ?? false;
     },
   };
 }

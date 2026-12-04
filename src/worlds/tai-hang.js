@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   BLOCKS,
-  FESTIVAL,
+  DISTRICT_LAMP_POLES,
   HERO_RESERVED,
   OUTER,
   STREETS,
@@ -1274,7 +1274,7 @@ function district(root, layer, materials) {
   // 蓮花宮、新街路燈與外圍天際線塔樓
   const landmarks = layer(root, 'Lin Fa Kung Temple and district lamps', true);
   temple(landmarks);
-  for (const pole of FESTIVAL.lampPoles) {
+  for (const pole of DISTRICT_LAMP_POLES) {
     lightingPole(landmarks, pole.x, pole.z, pole.angle);
   }
   landmarks.finish();
@@ -1330,21 +1330,6 @@ export function createTaiHang() {
 
   root.scale.setScalar(1 / TAI_HANG_SCALE);
 
-  let festivalPromise = null;
-  const createFestival = () => {
-    if (!festivalPromise) {
-      festivalPromise = import('./tai-hang-festival.js').then(({ createFireDragonFestival }) => {
-        const festival = createFireDragonFestival({
-          layout: { STREETS, BLOCKS, OUTER, TEMPLE, FESTIVAL, TAI_HANG_SCALE },
-          materials,
-        });
-        root.add(festival.group);
-        return festival;
-      });
-    }
-    return festivalPromise;
-  };
-
   return {
     group: root,
     drive: {
@@ -1352,6 +1337,5 @@ export function createTaiHang() {
       spawn: { x: 0, z: 0, yaw: 0 },
     },
     colliders: toSceneBuildingBoxes(),
-    createFestival,
   };
 }

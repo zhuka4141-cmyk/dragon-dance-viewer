@@ -66,11 +66,10 @@ pnpm preview --host 127.0.0.1 --port 4177 --strictPort
 - **斯帕单模式跨设备排行榜**：重构 `supabase/migrations/202612040001_race_leaderboard.sql` 与 `src/leaderboard.js`，去掉 `track` 标签与分支，统一记录斯帕单圈用时、最高时速与均速（支持 2500 km/h 以下无上限高极速成绩校验）。
 - **驾驶手感和视角升级**：`src/spa-drive.js` 移除前向硬限速，采用幂律递减净推力实现无上限且越快提升越慢的真实加速曲线；为斯帕与大坑自由驾驶加入怠速 Auto-Hold 与相机去噪/静止零阴影重绘，消除静止微抖；1P 视角自动隐藏 `helmet` 并下探至 `y = 0.0345, z = 0.018`（Halo 下方真实 F1 车手眼高）。
 
-## 大坑 1:24 街区与舞火龍模式
+## 大坑 1:24 可驾驶街区与视角防穿模
 
-- **1:24 可驾驶街区**：`src/worlds/tai-hang-layout.js` 与 `src/worlds/tai-hang.js` 按 1:24 比例（`TAI_HANG_SCALE = 24`）重建大坑 7 条连通街道（書館街、第一巷、施弼街、浣紗街、銅鑼灣道、蓮花街、京街）、InstancedMesh 唐楼群与蓮花宮。点击「开始驾驶」在大坑进入 `street` 模式（`src/free-drive.js`），支持 WASD/方向盘自由驾驶、倒车、人行道防穿模贴墙滑动，以及舞火龍期间动态避让火龙队伍。
-- **3D 视角防穿模**：`src/camera-guard.js` 与 `toSceneBuildingBoxes()` 为近景环绕、缩放、全景漫游与舞火龍跟拍提供 O(1) 射线-AABB 弹簧臂防穿模保护，相机永不进入建筑物内部。
-- **舞火龍中秋夜模式（按需懒加载）**：`src/festival-ui.js`、`src/tai-hang-play.css`、`src/worlds/tai-hang-festival.js`、`src/festival-audio.js`、`src/festival-fx.js` 与 `src/festival-path.js`。右上工具栏首位「舞火龍」按钮一键切入中秋夜巡游：67 m / 31 节珍珠草火龙、~11,500 枝燃香星火与半分辨率 UnrealBloomPass 辉光、烟雾与火星粒子、龙头/双龙珠/扛杆手/莲花灯小童/鼓车与 360 位街坊观众、WebAudio 120 BPM 锣鼓声、以及「蓮花宮點睛起龍 → 浣紗街巡遊 → 銅鑼灣道打龍餅双螺旋 → 書館街文化館 → 蓮花街」循环动画。
-- **已知说明**：火龙、街区与蓮花宮为依据公开资料的程序化 3D 建模（非现场扫描）；首次开启舞火龍时会懒加载节庆/Bloom 模块并编译点光源着色器（按钮提示「点燃火龍…」）。
+- **1:24 可驾驶街区**：`src/worlds/tai-hang-layout.js` 与 `src/worlds/tai-hang.js` 按 1:24 比例（`TAI_HANG_SCALE = 24`）重建大坑 7 条连通街道（書館街、第一巷、施弼街、浣紗街、銅鑼灣道、蓮花街、京街）、InstancedMesh 唐楼群与蓮花宮。点击「开始驾驶」在大坑进入 `street` 模式（`src/free-drive.js`），支持 WASD/方向盘自由驾驶、倒车与人行道防穿模贴墙滑动。
+- **3D 视角防穿模**：`src/camera-guard.js` 与 `toSceneBuildingBoxes()` 为近景环绕、缩放与全景漫游提供 O(1) 射线-AABB 弹簧臂防穿模保护，相机永不进入建筑物内部。
+- **已知说明**：街区与蓮花宮为依据公开资料的程序化 3D 建模（非现场扫描）。
 
 > 先读这份交接文档，在现有 `DragonDance/viewer` 上继续，不另起项目。我的下一项改动是：〔填写需求〕。保留两处真实 3D 环境（大坑与斯帕）、17 件拆装、轮胎落地、跟随零件的标注、悬停火焰和未选件 5% 不透明度，除非我明确要求改动。不要修改原始 Blender/STEP，也不要未经授权上传或发布。完成后跑落地测试和生产构建，并在桌面和手机尺寸的浏览器中验证这次实际改动。

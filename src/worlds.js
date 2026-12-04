@@ -22,22 +22,6 @@ const worlds = {
       portraitEye: [4, 7, 9],
       maxDistance: 18,
     },
-    night: {
-      sky: 0x0b0d16,
-      skyTop: 0x05070f,
-      skyHorizon: 0x2a1c22,
-      skyGround: 0x0b0a0c,
-      hemiSky: 0x2a3550,
-      hemiGround: 0x1a1410,
-      sunlight: 0x9fb4ff,
-      light: [-2.2, 4.6, 1.6],
-      fog: [2.5, 12],
-      clouds: 0,
-      hemiIntensity: 0.14,
-      sunIntensity: 0.35,
-      rimIntensity: 0.18,
-      exposure: 1.3,
-    },
   },
   spa: {
     estimatedBytes: 132_007,
@@ -93,7 +77,6 @@ export function createWorldLoader(loader) {
             legendGroup: result.legendGroup ?? null,
             drive: result.drive ?? null,
             colliders: result.colliders ?? null,
-            createFestival: result.createFestival ?? null,
           };
         })
         .catch((error) => {

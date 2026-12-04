@@ -5,7 +5,7 @@ const scenes = [
   {
     id: 'tai-hang',
     name: '大坑书馆街',
-    label: '大坑街区 · 1:24 可驾驶 / 舞火龍',
+    label: '大坑街区 · 1:24 可驾驶',
     author: 'Lord Jaraxxus',
     source: 'https://commons.wikimedia.org/wiki/Special:Redirect/page/136962680',
     license: 'CC BY-SA 4.0',

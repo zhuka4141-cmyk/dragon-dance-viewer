@@ -2,7 +2,6 @@ import './style.css';
 import './tai-hang-play.css';
 import { descriptions } from './parts.js';
 import { initScenePicker } from './backgrounds.js';
-import { initFestivalUi } from './festival-ui.js';
 import { clampDt, damp } from './motion.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
@@ -96,7 +95,6 @@ let exploded = true;
 let overview = false;
 let viewer = null;
 let scenePickerApi = null;
-let festivalUi = null;
 let parts = [];
 let activeStill = stillA;
 let standbyStill = stillB;
@@ -735,7 +733,7 @@ function updateDriveTelemetry(data) {
     hudGear.textContent = gearText;
     wheelGearEl.textContent = gearText;
     hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
-    hudTimeLabel.textContent = data.blockedByDragon ? '火龍巡遊中 · 请让路' : data.streetName || 'TAI HANG';
+    hudTimeLabel.textContent = data.streetName || 'TAI HANG';
     hudTime.textContent = formatLapTime(data.elapsed);
     steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
     driveFinishEl.classList.remove('is-visible');
@@ -927,7 +925,6 @@ function fallback(error) {
   viewer = null;
   select(null);
   scenePickerApi?.disable();
-  festivalUi?.disable();
   driveToggle.hidden = true;
   leaderboardToggle.hidden = true;
   overviewToggle.hidden = true;
@@ -979,15 +976,6 @@ async function start() {
   overviewToggle.hidden = false;
   scenePickerApi = initScenePicker(stage, switchWorldWithFeedback, (id) => {
     syncDriveButtonLabel(id);
-  });
-  festivalUi = initFestivalUi({
-    stage,
-    getViewer: () => viewer,
-    switchWorld: switchWorldWithFeedback,
-    syncScene: (id) => scenePickerApi?.syncScene(id),
-    enterOverview: () => {
-      if (!overview) overviewToggle.click();
-    },
   });
 
   setLoadProgress(1, '准备就绪');

@@ -1,7 +1,7 @@
 /**
- * 大坑（Tai Hang）1:24 可驾驶街区几何布局与舞火龍巡游路线定义。
+ * 大坑（Tai Hang）1:24 可驾驶街区几何布局与建筑包围盒定义。
  * 所有原始坐标均采用真实米制（Y 向上，原点在書館街火龍文化館东侧车位），
- * 供 tai-hang.js 建模及缩放后交由 free-drive.js / tai-hang-festival.js 使用。
+ * 供 tai-hang.js 建模及缩放后交由 free-drive.js 与 camera-guard.js 使用。
  */
 
 export const TAI_HANG_SCALE = 24;
@@ -88,104 +88,38 @@ export const TEMPLE = Object.freeze({
   doorPos: [66, -31],
 });
 
-/** 舞火龍节庆巡游、打龍餅螺旋、观众带、横街灯笼与新街路灯配置（真实米）。 */
-export const FESTIVAL = Object.freeze({
-  start: [58, -31],
-  preSpiralWaypoints: [
-    [58, -31],
-    [58, 10],
-    [58, 40],
-    [58, 47.5],
-    [44, 47.5],
-    [30, 47.5],
-  ],
-  spiral: {
-    cx: 30,
-    cz: 54,
-    R: 6.5,
-    r0: 1.1,
-    pitch: 2.2,
-    theta0: -Math.PI / 2,
-    clockwise: true,
-    step: 0.5,
-  },
-  postSpiralWaypoints: [
-    [16, 60.5],
-    [7, 58],
-    [2.6, 54],
-    [2.6, 20],
-    [2.6, -12],
-    [2.6, -48],
-    [2.6, -58],
-    [28, -58],
-    [58, -58],
-    [58, -45],
-  ],
-  /** 沿巡游路线的两侧观众与铁马带（x0,z0 -> x1,z1 为观众站立基线，nx,nz 指向街道中心）。 */
-  audienceBands: [
-    { x0: 50.8, z0: -50, x1: 50.8, z1: -8, nx: 1, nz: 0, barrierOffset: 0.9 },
-    { x0: 50.8, z0: 0, x1: 50.8, z1: 42, nx: 1, nz: 0, barrierOffset: 0.9 },
-    { x0: 65.2, z0: -50, x1: 65.2, z1: -44.5, nx: -1, nz: 0, barrierOffset: 0.9 },
-    { x0: 65.2, z0: -17.5, x1: 65.2, z1: 42, nx: -1, nz: 0, barrierOffset: 0.9 },
-    { x0: 6, z0: 63.2, x1: 48, z1: 63.2, nx: 0, nz: -1, barrierOffset: 0.9 },
-    { x0: 6, z0: 44.8, x1: 48, z1: 44.8, nx: 0, nz: 1, barrierOffset: 0.9 },
-    { x0: -5.3, z0: -50, x1: -5.3, z1: -6, nx: 1, nz: 0, barrierOffset: 0.9 },
-    { x0: -5.3, z0: 5, x1: -5.3, z1: 42, nx: 1, nz: 0, barrierOffset: 0.9 },
-    { x0: 5.9, z0: -50, x1: 5.9, z1: -6, nx: -1, nz: 0, barrierOffset: 0.9 },
-    { x0: 5.9, z0: 5, x1: 5.9, z1: 42, nx: -1, nz: 0, barrierOffset: 0.9 },
-    { x0: 8, z0: -63.2, x1: 48, z1: -63.2, nx: 0, nz: 1, barrierOffset: 0.9 },
-    { x0: 8, z0: -52.8, x1: 48, z1: -52.8, nx: 0, nz: -1, barrierOffset: 0.9 },
-  ],
-  /** 跨街传统灯笼绳挂点（書館街与浣紗街每 12 m 一条，高度 6.5 m）。 */
-  lanternSpans: [
-    ...[-54, -42, -30, -18, -6, 6, 18, 30, 42].map((z) => ({
-      x0: -4.6,
-      z0: z,
-      x1: 4.7,
-      z1: z,
-      y: 6.5,
-    })),
-    ...[-54, -42, -30, -18, -6, 6, 18, 30, 42].map((z) => ({
-      x0: 51.5,
-      z0: z,
-      x1: 64.5,
-      z1: z,
-      y: 6.5,
-    })),
-  ],
-  /** 新增外围与连通街道的路灯位置（避开原有書館街 3 盏及交叉口）。 */
-  lampPoles: [
-    { x: -4.3, z: -42, angle: Math.PI / 2 },
-    { x: -4.3, z: -67, angle: Math.PI / 2 },
-    { x: 4.9, z: -92, angle: -Math.PI / 2 },
-    { x: -4.3, z: -112, angle: Math.PI / 2 },
-    { x: 4.9, z: 36, angle: -Math.PI / 2 },
-    { x: 51.6, z: -102, angle: Math.PI / 2 },
-    { x: 64.4, z: -77, angle: -Math.PI / 2 },
-    { x: 51.6, z: -48, angle: Math.PI / 2 },
-    { x: 64.4, z: -15, angle: -Math.PI / 2 },
-    { x: 51.6, z: 12, angle: Math.PI / 2 },
-    { x: 64.4, z: 37, angle: -Math.PI / 2 },
-    { x: -61.6, z: -102, angle: Math.PI / 2 },
-    { x: -70.4, z: -77, angle: -Math.PI / 2 },
-    { x: -61.6, z: -42, angle: Math.PI / 2 },
-    { x: -70.4, z: -17, angle: -Math.PI / 2 },
-    { x: -61.6, z: 14, angle: Math.PI / 2 },
-    { x: -70.4, z: 39, angle: -Math.PI / 2 },
-    { x: -45, z: 45.6, angle: 0 },
-    { x: -20, z: 62.4, angle: Math.PI },
-    { x: 12, z: 45.6, angle: 0 },
-    { x: 37, z: 62.4, angle: Math.PI },
-    { x: -45, z: -62.4, angle: 0 },
-    { x: -20, z: -53.6, angle: Math.PI },
-    { x: 16, z: -62.4, angle: 0 },
-    { x: 41, z: -53.6, angle: Math.PI },
-    { x: -45, z: -128.4, angle: 0 },
-    { x: -20, z: -117.6, angle: Math.PI },
-    { x: 16, z: -128.4, angle: 0 },
-    { x: 41, z: -117.6, angle: Math.PI },
-  ],
-});
+/** 新增外围与连通街道的路灯位置（避开原有書館街 3 盏及交叉口，真实米）。 */
+export const DISTRICT_LAMP_POLES = Object.freeze([
+  { x: -4.3, z: -42, angle: Math.PI / 2 },
+  { x: -4.3, z: -67, angle: Math.PI / 2 },
+  { x: 4.9, z: -92, angle: -Math.PI / 2 },
+  { x: -4.3, z: -112, angle: Math.PI / 2 },
+  { x: 4.9, z: 36, angle: -Math.PI / 2 },
+  { x: 51.6, z: -102, angle: Math.PI / 2 },
+  { x: 64.4, z: -77, angle: -Math.PI / 2 },
+  { x: 51.6, z: -48, angle: Math.PI / 2 },
+  { x: 64.4, z: -15, angle: -Math.PI / 2 },
+  { x: 51.6, z: 12, angle: Math.PI / 2 },
+  { x: 64.4, z: 37, angle: -Math.PI / 2 },
+  { x: -61.6, z: -102, angle: Math.PI / 2 },
+  { x: -70.4, z: -77, angle: -Math.PI / 2 },
+  { x: -61.6, z: -42, angle: Math.PI / 2 },
+  { x: -70.4, z: -17, angle: -Math.PI / 2 },
+  { x: -61.6, z: 14, angle: Math.PI / 2 },
+  { x: -70.4, z: 39, angle: -Math.PI / 2 },
+  { x: -45, z: 45.6, angle: 0 },
+  { x: -20, z: 62.4, angle: Math.PI },
+  { x: 12, z: 45.6, angle: 0 },
+  { x: 37, z: 62.4, angle: Math.PI },
+  { x: -45, z: -62.4, angle: 0 },
+  { x: -20, z: -53.6, angle: Math.PI },
+  { x: 16, z: -62.4, angle: 0 },
+  { x: 41, z: -53.6, angle: Math.PI },
+  { x: -45, z: -128.4, angle: 0 },
+  { x: -20, z: -117.6, angle: Math.PI },
+  { x: 16, z: -128.4, angle: 0 },
+  { x: 41, z: -117.6, angle: Math.PI },
+]);
 
 /** 真实米制建筑物 3D 包围盒（供相机弹簧臂防穿模使用，避开道路与可站立人行道）。 */
 export const BUILDING_BOXES = Object.freeze([
