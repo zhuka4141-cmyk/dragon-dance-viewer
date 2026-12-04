@@ -671,10 +671,8 @@ function updateDriveTelemetry(data) {
   const speedText = String(Math.round(data.speedKmh));
   if (hudSpeed.textContent !== speedText) hudSpeed.textContent = speedText;
   const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
-  if (hudGear.textContent !== gearText) {
-    hudGear.textContent = gearText;
-    wheelGearEl.textContent = gearText;
-  }
+  if (hudGear.textContent !== gearText) hudGear.textContent = gearText;
+  if (wheelGearEl.textContent !== gearText) wheelGearEl.textContent = gearText;
   hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
   const timeLabel = isSpa ? 'SPA · 1 LAP' : data.streetName || 'TAI HANG';
   if (hudTimeLabel.textContent !== timeLabel) hudTimeLabel.textContent = timeLabel;
