@@ -49,6 +49,7 @@ export function initFestivalUi({ stage, getViewer, switchWorld, syncScene, enter
     const active = Boolean(state && state.active);
     toggleBtn.classList.toggle('is-active', active);
     toggleBtn.setAttribute('aria-pressed', String(active));
+    stage.classList.toggle('is-festival', active);
     hud.classList.toggle('is-visible', active);
     hud.setAttribute('aria-hidden', String(!active));
     if (active) {
@@ -121,6 +122,7 @@ export function initFestivalUi({ stage, getViewer, switchWorld, syncScene, enter
     disabled = true;
     clearInterval(pollId);
     toggleBtn.hidden = true;
+    stage.classList.remove('is-festival');
     hud.classList.remove('is-visible');
     hud.setAttribute('aria-hidden', 'true');
   }

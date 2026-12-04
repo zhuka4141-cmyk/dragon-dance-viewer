@@ -5,6 +5,14 @@ main:not(.is-driving) #drive-hud * {
   pointer-events: none !important;
 }
 
+.scene-tools {
+  z-index: 7;
+}
+
+.scene-tools .tool-button * {
+  pointer-events: none;
+}
+
 main.is-driving[data-drive="street"] .spa-controls {
   opacity: 1;
   transform: translateY(0);
@@ -125,9 +133,24 @@ main.is-driving .festival-hud {
 }
 
 @media (max-width: 720px) {
+  .scene-tools {
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .scene-tools .tool-button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
   #festival-toggle {
-    min-width: 82px;
+    min-width: 78px;
     padding: 0 10px;
+  }
+
+  main.is-festival.is-overview:not(.is-driving) #roam-pad {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px);
   }
 
   .festival-hud {

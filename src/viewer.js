@@ -1554,8 +1554,13 @@ export async function createViewer(container, parts, events) {
       return audio.muted;
     },
     async setFestival(on) {
-      if (!world?.createFestival) return false;
       const next = Boolean(on);
+      if (next && worldFade.pending && worldFade.pending.id === 'tai-hang') {
+        swapWorldGroup(worldFade.pending, false);
+        worldFade.pending = null;
+        worldFade.phase = 'out';
+      }
+      if (!world?.createFestival) return false;
       if (!next) {
         festivalOn = false;
         festivalFollow = false;

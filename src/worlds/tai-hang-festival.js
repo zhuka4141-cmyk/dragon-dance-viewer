@@ -217,7 +217,7 @@ function createParticleShaderMaterial({ scale, additive = false, isSpark = false
     transparent: true,
     depthWrite: false,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    fog: !isSpark,
+    fog: false,
     toneMapped: !isSpark,
   });
 }
