@@ -15,6 +15,7 @@ const COLOR_RUNOFF_ASPHALT = new THREE.Color(0x4a4e52);
 const COLOR_GRAVEL = new THREE.Color(0xc9b48a);
 const COLOR_SOIL_TOP = new THREE.Color(0x4e4033);
 const COLOR_SOIL_BOTTOM = new THREE.Color(0x2a221b);
+const BRAKE_BOARD_DISTANCES = [150, 100, 50];
 
 /** 确定性伪随机数生成器（Mulberry32） */
 function createRng(seed) {
@@ -171,6 +172,16 @@ function buildCurveData(data) {
   const rawPts = [];
   for (let i = 0; i < raw.length; i += 3) {
     rawPts.push(new THREE.Vector3(raw[i], raw[i + 1], raw[i + 2]));
+  }
+
+  // Sharpen the crest on the Kemmel approach to Les Combes.
+  // The same profile drives the visible road, terrain and suspension.
+  const lesCombes = data.marks.les_combes;
+  let distanceToCorner = 0;
+  for (let i = lesCombes - 1; i >= 0 && distanceToCorner < 13; i--) {
+    distanceToCorner += rawPts[i].distanceTo(rawPts[i + 1]);
+    const t = (distanceToCorner - 11) / 1.7;
+    if (Math.abs(t) < 1) rawPts[i].y += 0.085 * (1 - t * t) ** 3;
   }
 
   const curve = new THREE.CatmullRomCurve3(rawPts, true, 'centripetal');
@@ -723,6 +734,7 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
   });
 
   const asphaltTex = createNoiseTexture(256, 210, 32, 3.2, 202);
+  const asphaltRelief = createNoiseTexture(256, 160, 42, 9.6, 207);
   makeMesh(
     group,
     'Spa asphalt ribbon',
@@ -733,8 +745,8 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
       metalness: 0.03,
       envMapIntensity: 0.75,
       map: asphaltTex,
-      bumpMap: asphaltTex,
-      bumpScale: 0.0008,
+      bumpMap: asphaltRelief,
+      bumpScale: 0.00046,
       side: THREE.DoubleSide,
     }),
     { receiveShadow: true },
@@ -754,6 +766,7 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
   const paintMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.74,
+    map: createNoiseTexture(128, 241, 12, 6.5, 203),
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -821,8 +834,9 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     for (let k = 0; k < blocks; k++) {
       const a = s0 + ((s1 - s0) * k) / blocks;
       const b = s0 + ((s1 - s0) * (k + 1)) / blocks;
-      const col = k % 2 === 0 ? COLOR_KERB_RED : COLOR_KERB_WHITE;
-      const colEdge = col.clone().multiplyScalar(0.8);
+      const col = (k % 2 === 0 ? COLOR_KERB_RED : COLOR_KERB_WHITE).clone()
+        .multiplyScalar(0.85 + valueNoise2D(a * 15, side) * 0.14);
+      const colEdge = col.clone().multiplyScalar(0.76);
       const prof =
         side > 0
           ? () => [
@@ -846,7 +860,10 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     kerbBuf,
     new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.65,
+      roughness: 0.78,
+      map: paintMat.map,
+      bumpMap: asphaltRelief,
+      bumpScale: 0.00035,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -1171,6 +1188,104 @@ function createInstanced(group, name, geometry, material, items, { castShadow = 
   return mesh;
 }
 
+function buildBrakeBoards(group, curveData, markS) {
+  const faces = createBuffers();
+  const posts = [];
+  const white = new THREE.Color(0xf4f1df);
+  const backing = [];
+  const w = 0.09;
+  const h = 0.067;
+  for (const corner of ['la_source', 'les_combes', 'bruxelles', 'fagnes', 'bus_stop']) {
+    const side = -curveData.peakInsideAround(markS[corner]);
+    for (const [i, distance] of BRAKE_BOARD_DISTANCES.entries()) {
+      const sp = curveData.sampleAtS(markS[corner] - distance / 24);
+      const x = sp.x + sp.rx * side * 0.72;
+      const z = sp.z + sp.rz * side * 0.72;
+      const y = sp.y + 0.112;
+      const ry = Math.atan2(sp.tx, sp.tz);
+      backing.push({ x, y, z, ry, sx: w, sy: h, sz: 0.005 });
+      posts.push({ x, y: sp.y + 0.043, z, ry, sx: 0.009, sy: 0.14, sz: 0.009 });
+      const dir = Math.hypot(sp.tx, sp.tz);
+      const frontX = x - sp.tx / dir * 0.003;
+      const frontZ = z - sp.tz / dir * 0.003;
+      const leftU = (i * 128 + 2) / 512;
+      const rightU = ((i + 1) * 128 - 2) / 512;
+      const a = pushVertex(faces, frontX - sp.rx * w / 2, y - h / 2, frontZ - sp.rz * w / 2, white, leftU, 0.02);
+      const b = pushVertex(faces, frontX + sp.rx * w / 2, y - h / 2, frontZ + sp.rz * w / 2, white, rightU, 0.02);
+      const c = pushVertex(faces, frontX + sp.rx * w / 2, y + h / 2, frontZ + sp.rz * w / 2, white, rightU, 0.98);
+      const d = pushVertex(faces, frontX - sp.rx * w / 2, y + h / 2, frontZ - sp.rz * w / 2, white, leftU, 0.98);
+      faces.indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  let map = null;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#deddd1';
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 65px Arial, sans-serif';
+      for (const [i, distance] of BRAKE_BOARD_DISTANCES.entries()) {
+        ctx.fillStyle = '#efeee3';
+        ctx.fillRect(i * 128 + 4, 4, 120, 118);
+        ctx.fillStyle = '#181a1b';
+        ctx.fillText(String(distance), i * 128 + 64, 69, 113);
+      }
+      map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+    }
+  }
+
+  const metal = new THREE.MeshStandardMaterial({ color: 0x687072, roughness: 0.72, metalness: 0.43 });
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  createInstanced(group, 'Braking board poles', box, metal, posts);
+  createInstanced(group, 'Braking board steel backs', box, metal, backing);
+  makeMesh(group, '50–150 m braking boards', faces, new THREE.MeshStandardMaterial({
+    map, vertexColors: true, roughness: 0.83, side: THREE.DoubleSide,
+  }));
+}
+
+function buildGrassVerge(group, curveData, pitRange, queryTerrainHeight) {
+  const random = createRng(1782);
+  const grass = createBuffers();
+  const shades = [0x6d7542, 0x656f40, 0x788755, 0x7f8250].map((color) => new THREE.Color(color));
+  const roots = shades.map((color) => color.clone().multiplyScalar(0.53));
+  for (let s = 0.3; s < curveData.totalLength; s += 0.27 + random() * 0.4) {
+    const sp = curveData.sampleAtS(s);
+    for (const side of [-1, 1]) {
+      if (side === 1 && s >= pitRange.pitS0 - 1 && s <= pitRange.pitS1 + 1) continue;
+      const distance = side * (0.64 + random() * 0.25);
+      const x = sp.x + sp.rx * distance;
+      const z = sp.z + sp.rz * distance;
+      const y = queryTerrainHeight(x, z) - 0.003;
+      const shade = Math.floor(random() * shades.length);
+      for (let i = 0; i < 5; i++) {
+        const theta = random() * Math.PI * 2;
+        const nx = Math.cos(theta);
+        const nz = Math.sin(theta);
+        const width = 0.0014 + random() * 0.0021;
+        const lean = 0.003 + random() * 0.009;
+        const height = 0.012 + random() * 0.024;
+        const ox = x + (random() - 0.5) * 0.024;
+        const oz = z + (random() - 0.5) * 0.024;
+        const base = pushVertex(grass, ox - nz * width, y, oz + nx * width, roots[shade]);
+        pushVertex(grass, ox + nz * width, y, oz - nx * width, roots[shade]);
+        pushVertex(grass, ox + nx * lean, y + height, oz + nz * lean, shades[shade]);
+        grass.indices.push(base, base + 1, base + 2);
+      }
+    }
+  }
+  makeMesh(group, 'Grass tufts at the circuit verge', grass, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 1, side: THREE.DoubleSide,
+  }));
+}
+
 /** 2.4 构建全圈金属护栏、弯外侧防撞块、防护网与发车龙门架 */
 function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTerrainHeight) {
   const { totalLength } = curveData;
@@ -1179,6 +1294,8 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
   // 1) 双层波形金属护栏（横向 ±0.60），主直道右侧在维修区出入段断开并改走维修区外侧 0.92
   const railBuf = createBuffers();
   const postItems = [];
+  const bolts = [];
+  const reflectors = [];
   const steelLight = new THREE.Color(0xc2c9c7);
   const steelMid = new THREE.Color(0x8c9696);
   const steelDark = new THREE.Color(0x5a6365);
@@ -1192,9 +1309,11 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
       [0.024, 0.034],
     ]) {
       appendStrip(railBuf, curveData, sStart, sEnd, 0.14, () => [
-        [lat, y0, steelDark],
-        [lat - dir * 0.005, (y0 + y1) * 0.5, steelLight],
-        [lat, y1, steelMid],
+        [lat + dir * 0.003, y0 - 0.001, steelDark],
+        [lat - dir * 0.004, y0 + 0.002, steelLight],
+        [lat - dir * 0.001, (y0 + y1) * 0.5, steelDark],
+        [lat - dir * 0.004, y1 - 0.002, steelLight],
+        [lat + dir * 0.003, y1 + 0.001, steelMid],
       ]);
     }
     const postCount = Math.max(2, Math.floor((sEnd - sStart) / 0.17));
@@ -1215,6 +1334,16 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
         sy: h,
         sz: 0.012,
       });
+      if (i % 3 === 1) {
+        for (const offset of [0.015, 0.031]) {
+          bolts.push({ x: sp.x + sp.rx * (lat - dir * 0.005), y: sp.y + offset,
+            z: sp.z + sp.rz * (lat - dir * 0.005), ry: Math.atan2(sp.tx, sp.tz), sx: 0.003, sy: 0.0035, sz: 0.004 });
+        }
+      }
+      if (i % 9 === 2) {
+        reflectors.push({ x: sp.x + sp.rx * (lat - dir * 0.007), y: sp.y + 0.038,
+          z: sp.z + sp.rz * (lat - dir * 0.007), ry: Math.atan2(sp.tx, sp.tz), sx: 0.004, sy: 0.008, sz: 0.014 });
+      }
     }
   }
 
@@ -1249,6 +1378,13 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
     postItems,
     { castShadow: true },
   );
+  const smallHardware = new THREE.BoxGeometry(1, 1, 1);
+  createInstanced(group, 'Armco splice bolts', smallHardware, new THREE.MeshStandardMaterial({
+    color: 0x777d7d, roughness: 0.5, metalness: 0.65,
+  }), bolts);
+  createInstanced(group, 'Armco amber reflectors', smallHardware, new THREE.MeshStandardMaterial({
+    color: 0xd9922f, roughness: 0.32, emissive: 0x50310f,
+  }), reflectors);
 
   // 2) 弯道外侧防撞块（横向 0.57，红/白/蓝交替）
   const barrierItems = [];
@@ -2030,6 +2166,8 @@ export function createSpaCircuit(data) {
   const { queryTerrainHeight } = buildTerrain(group, data, curveData, pitRange);
   const { kerbRuns, outerCorners } = buildRoadSystem(group, curveData, curveData.markS, pitRange);
   const startGantry = buildFurniture(group, curveData, curveData.markS, pitRange, outerCorners, queryTerrainHeight);
+  buildBrakeBoards(group, curveData, curveData.markS);
+  buildGrassVerge(group, curveData, pitRange, queryTerrainHeight);
   const { exclusions, footprints } = buildBuildings(group, curveData, curveData.markS, pitRange, queryTerrainHeight);
   const treeCount = buildForest(group, data, curveData, exclusions, queryTerrainHeight);
 
@@ -2039,9 +2177,26 @@ export function createSpaCircuit(data) {
     footprints,
   };
 
+  const track = curveData.track;
+  function sampleSurface(x, z, hintIndex) {
+    const surface = track.sampleSurface(x, z, hintIndex);
+    const lat = Math.abs(surface.lateral);
+    if (lat <= ASPHALT_HALF_WIDTH) return surface;
+
+    const roadSkirt = surface.surfaceY - Math.min(0.016, (lat - ASPHALT_HALF_WIDTH) * (0.016 / 0.03));
+    surface.surfaceY = lat <= 0.285 ? Math.max(roadSkirt, surface.roadY - 0.012) : surface.roadY - 0.009;
+    if (lat <= 0.34 && kerbRuns.some(([start, end, side]) =>
+      side === Math.sign(surface.lateral) && surface.s >= start && surface.s <= end)) {
+      const offset = lat < 0.275 ? 0.001 + (lat - 0.255) * 0.15
+        : lat <= 0.325 ? 0.004 : 0.004 - (lat - 0.325) * (0.010 / 0.015);
+      surface.surfaceY = surface.roadY + offset;
+    }
+    return surface;
+  }
+
   return {
     group,
-    track: curveData.track,
+    track: { ...track, sampleSurface },
     startGantry,
   };
 }

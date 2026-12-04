@@ -5,6 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { createSpaCircuit } from '../src/worlds/spa-circuit.js';
+import { createRaceEngine, SPA_SCALE } from '../src/spa-drive.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const dataPath = resolve(testDir, '../public/assets/spa-circuit.json');
@@ -118,4 +119,45 @@ test('building and grandstand footprints clear track centerline and scene stays 
   });
 
   assert.ok(totalTriangles < 1_600_000, `Triangle budget exceeded: ${totalTriangles}`);
+});
+
+test('Kemmel crest stays grounded at low speed and visibly launches and lands at racing speed', () => {
+  const { track } = built;
+  const crest = markArcLength(track, 'les_combes') - 11;
+  function crossCrest(kmh) {
+    const engine = createRaceEngine({
+      ...track,
+      sampleAt: (s) => track.sampleAt(s || crest - 6),
+    });
+    const { state } = engine;
+    while (state.phase === 'countdown') engine.step(1 / 60);
+    state.vx = kmh / (3.6 * SPA_SCALE);
+    let flightTime = 0;
+    let height = 0;
+    let landingCompression = 0;
+    const dt = 1 / 120;
+    for (let i = 0; i < 3000 && state.trackS < crest + 5; i++) {
+      const p = track.project(state.x, state.z, state.trackIndex);
+      const goal = track.sampleAt(p.s + 0.30 + 0.18 * Math.abs(state.vx));
+      const yawError = Math.atan2(goal.x - state.x, goal.z - state.z) - state.yaw;
+      const steer = -Math.atan2(Math.sin(yawError), Math.cos(yawError)) * 6;
+      engine.setInput({ steer, throttle: (kmh - state.speedKmh) * 0.22 + 0.30 });
+      engine.step(dt);
+      if (state.trackS < crest - 1.5) continue;
+      if (state.airborne) {
+        assert.equal(state.wheels.every((wheel) => !wheel.grounded), true);
+        flightTime += dt;
+        height = Math.max(height, state.y - track.sampleSurface(state.x, state.z, state.trackIndex).surfaceY);
+      } else if (flightTime > 0) {
+        landingCompression = Math.max(landingCompression, ...state.wheels.map((wheel) => wheel.travel));
+      }
+    }
+    assert.ok(state.trackS >= crest + 5);
+    return { flightTime, height, landingCompression };
+  }
+
+  assert.equal(crossCrest(70).flightTime, 0);
+  const fast = crossCrest(215);
+  assert.ok(fast.flightTime > 0.25 && fast.height > 0.025, JSON.stringify(fast));
+  assert.ok(fast.landingCompression > 0.003, JSON.stringify(fast));
 });

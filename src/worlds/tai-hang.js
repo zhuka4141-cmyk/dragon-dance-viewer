@@ -15,6 +15,9 @@ const BOX = new THREE.BoxGeometry(1, 1, 1);
 const PIPE = new THREE.CylinderGeometry(1, 1, 1, 10);
 const DISC = new THREE.CylinderGeometry(1, 1, 1, 32);
 const LEAF = new THREE.IcosahedronGeometry(1, 0);
+const PLANT_POT = new THREE.CylinderGeometry(1, 0.72, 1, 10);
+const TRUNK = new THREE.CylinderGeometry(0.60, 1, 1, 9);
+const CANOPY = makeCanopyGeometry();
 const UP = new THREE.Vector3(0, 1, 0);
 const HEX = {
   limewash: 0xe7dec6, cream: 0xf0e8d2, shadedLime: 0xc3b9a2,
@@ -29,6 +32,23 @@ function randomSource(seed) {
     bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
     return ((bits ^ (bits >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function makeCanopyGeometry() {
+  const geometry = new THREE.IcosahedronGeometry(1, 2);
+  const { position } = geometry.attributes;
+  const light = new Float32Array(position.count);
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const n = Math.sin(x * 11 + z * 2) * Math.cos(y * 13 - z * 7);
+    const radius = 0.93 + 0.14 * n + 0.07 * Math.sin(z * 16 + x * 5);
+    position.setXYZ(i, x * radius, y * radius, z * radius);
+    light[i] = 0.72 + (y + 1) * 0.15 + n * 0.12;
+  }
+  geometry.setAttribute('canopyShade', new THREE.BufferAttribute(light, 1));
+  return geometry;
 }
 
 function surfaceMaps(name, seed, base, levels) {
@@ -51,7 +71,9 @@ function surfaceMaps(name, seed, base, levels) {
   const byte = (value) => Math.round(THREE.MathUtils.clamp(value, 0, 255));
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const [slow, mid, fine] = fields.map((field) => sample(field, x, y));
+      const slow = sample(fields[0], x, y);
+      const mid = sample(fields[1], x, y);
+      const fine = sample(fields[2], x, y);
       const grain = random() - 0.5;
       const pore = grain < -0.465 ? -15 : 0;
       const index = (x + y * size) * 4;
@@ -187,9 +209,9 @@ function createMaterials() {
   });
   const atlas = makeSignAtlas();
   return {
-    road: mapped('Asphalt aggregate', 91, 188, [30, 21, 27, 38], 0.025),
-    stone: mapped('Granite and concrete', 526, 209, [37, 26, 18, 19], 0.028),
-    plaster: mapped('Weathered limewash', 230, 233, [19, 17, 15, 13], 0.033),
+    road: mapped('Asphalt aggregate', 91, 188, [30, 21, 27, 38], 0.013 / TAI_HANG_SCALE),
+    stone: mapped('Granite and concrete', 526, 209, [37, 26, 18, 19], 0.018 / TAI_HANG_SCALE),
+    plaster: mapped('Weathered limewash', 230, 233, [19, 17, 15, 13], 0.009 / TAI_HANG_SCALE),
     solid: new THREE.MeshStandardMaterial({ name: 'Paint and timber', vertexColors: true, roughness: 0.78, envMapIntensity: 0.67 }),
     metal: new THREE.MeshStandardMaterial({ name: 'Iron and galvanized steel', vertexColors: true, roughness: 0.52, metalness: 0.29, envMapIntensity: 0.79 }),
     glass: new THREE.MeshStandardMaterial({ name: 'Glazed reflections', vertexColors: true, roughness: 0.31, metalness: 0.25, envMapIntensity: 0.90 }),
@@ -211,6 +233,7 @@ function makeBatch(group, materials) {
   const w = new THREE.Vector3();
   const object = new THREE.Object3D();
   const normalMatrix = new THREE.Matrix3();
+  const tinted = new THREE.Color();
   const bin = (type) => {
     if (!bins.has(type)) bins.set(type, { positions: [], normals: [], uv: [], rgb: [], indices: [] });
     return bins.get(type);
@@ -239,11 +262,11 @@ function makeBatch(group, materials) {
     else object.quaternion.copy(rotation);
     object.updateMatrix();
     normalMatrix.getNormalMatrix(object.matrix);
-    const { position: positions, normal: normals } = geo.attributes;
+    const { position: positions, normal: normals, canopyShade } = geo.attributes;
     for (let i = 0; i < positions.count; i++) {
       p.fromBufferAttribute(positions, i).applyMatrix4(object.matrix);
       n.fromBufferAttribute(normals, i).applyNormalMatrix(normalMatrix);
-      emit(data, type, color);
+      emit(data, type, canopyShade ? tinted.copy(color).multiplyScalar(canopyShade.getX(i)) : color);
     }
     if (geo.index) for (const i of geo.index.array) data.indices.push(i + offset);
     else for (let i = 0; i < positions.count; i++) data.indices.push(i + offset);
@@ -654,6 +677,58 @@ function street(batch) {
   for (const args of [[-1.10, -1.78, 0.33], [1.86, -5.22, 0.39], [-1.24, -12.64, 0.32], [-8.9, -2.10, 0.40], [0.62, 7.31, 0.37]]) inspectionCover(batch, ...args);
 }
 
+function streetWear(batch) {
+  const random = randomSource(12504);
+  for (const street of STREETS) {
+    const alongZ = street.z1 - street.z0 > street.x1 - street.x0;
+    const start = alongZ ? street.z0 : street.x0;
+    const end = alongZ ? street.z1 : street.x1;
+    const edges = alongZ ? [street.x0, street.x1] : [street.z0, street.z1];
+    for (let side = 0; side < 2; side++) {
+      const inward = side === 0 ? 1 : -1;
+      const at = (long, inset) => alongZ ? [edges[side] + inward * inset, long] : [long, edges[side] + inward * inset];
+      for (let long = start + 2 + random() * 5; long < end - 2; long += 5 + random() * 9) {
+        const [x, z] = at(long, 0.25);
+        if (STREETS.some((other) => other !== street && x > other.x0 - 1 && x < other.x1 + 1
+          && z > other.z0 - 1 && z < other.z1 + 1)) continue;
+
+        // Drainage channels accumulate dark sediment; it tapers into the traffic lane.
+        const length = 1.6 + random() * 2.3;
+        const inset = 0.18 + random() * 0.17;
+        horizontal(batch, 'road', [
+          at(long - length, 0.07), at(long - length, inset), at(long, inset + 0.13),
+          at(long + length, inset * 0.8), at(long + length, 0.07),
+        ], 0.002, 0x5c5c56);
+        if (random() < 0.46) {
+          drainage(batch, ...at(long + 0.17, 0.25), alongZ ? Math.PI / 2 : 0);
+        }
+
+        // Small, flattened leaf shapes collect by the kerb.
+        const leaves = 3 + Math.floor(random() * 5);
+        for (let i = 0; i < leaves; i++) {
+          const l = long + (random() - 0.5) * 2.1;
+          const d = 0.09 + random() * 0.33;
+          const w = 0.026 + random() * 0.034;
+          const colors = [0x74664a, 0x695f42, 0x85704a, 0x625742];
+          horizontal(batch, 'solid', [
+            at(l - w, d), at(l - w * 0.3, d + w * 0.35), at(l + w, d + w * 0.14), at(l + w * 0.1, d - w * 0.32),
+          ], 0.006, colors[Math.floor(random() * colors.length)]);
+        }
+      }
+    }
+  }
+
+  // Repaired utility trenches around the School Street junction.
+  for (const [z, start, end] of [[-2.84, -6.7, -0.8], [16.28, -2.5, 2.7], [-21.1, -3.4, 1.0]]) {
+    const seam = Array.from({ length: 9 }, (_, i) => [
+      THREE.MathUtils.lerp(start, end, i / 8), z + i * 0.021 + (random() - 0.5) * 0.04,
+    ]);
+    pathStripe(batch, 0.20, seam, 0x606361, 'road', 0.004);
+    pathStripe(batch, 0.023, seam.map(([x, z]) => [x, z + 0.095]), 0x514e4a, 'road', 0.005);
+    pathStripe(batch, 0.017, seam.map(([x, z]) => [x, z - 0.096]), 0x55544e, 'road', 0.005);
+  }
+}
+
 function pavement(batch, points, curbEdges) {
   horizontal(batch, 'stone', points, 0.138, HEX.joint);
   for (let i = 0; i < points.length; i++) {
@@ -793,6 +868,26 @@ function streetFurniture(batch) {
   }
 }
 
+function storefrontDetails(batch) {
+  for (const [x, z, angle, color] of [
+    [-5.1, -6.5, Math.PI / 2, 0x6a4840], [-5.05, -17.2, Math.PI / 2, 0x81705c],
+    [5.62, 5.5, -Math.PI / 2, 0x71594a], [5.6, -10.25, -Math.PI / 2, 0x60695b],
+    [-11.5, 1.9, Math.PI, 0x7d5c4c], [-16.4, -5.15, 0, 0x6a5042],
+  ]) {
+    batch.stamp('stone', PLANT_POT, [x, 0.29, z], [0.19, 0.30, 0.19], color);
+    batch.stamp('stone', DISC, [x, 0.43, z], [0.195, 0.033, 0.195], color);
+    batch.stamp('solid', DISC, [x, 0.45, z], [0.16, 0.012, 0.16], 0x46382e);
+    const leaves = [0x4e6741, 0x5c743f, 0x3c5834, 0x6d8146];
+    for (let i = 0; i < 9; i++) {
+      const rot = angle + i * 2.4;
+      const radius = 0.12 + batch.random() * 0.11;
+      const tip = [x + Math.cos(rot) * radius, 0.62 + batch.random() * 0.24, z + Math.sin(rot) * radius];
+      batch.bar('solid', [x, 0.43, z], tip, 0.008, 0x616842);
+      batch.stamp('solid', LEAF, tip, [0.10, 0.035, 0.061], leaves[i % leaves.length], -rot);
+    }
+  }
+}
+
 function airConditioner(face, u, y, d, variant = 0) {
   const body = [0xaaa799, 0xbab9ab, 0x969a90][variant % 3];
   face.block('metal', u, y, d, 0.54, 0.36, 0.28, body);
@@ -813,6 +908,11 @@ function awning(batch, face, u, y, width, shade, ends) {
   batch.polygon('solid', roof, [ends, shade, shade, ends]);
   batch.polygon('solid', roof.slice().reverse(), 0x56554b);
   face.block('solid', u, y - 0.25, 0.735, width, 0.105, 0.031, shade);
+  const seams = Math.round(width / 0.31);
+  for (let i = 1; i < seams; i++) {
+    const u = a + width * i / seams;
+    face.rail('solid', [u, y + 0.008, 0.05], [u, y - 0.212, 0.73], 0.009, ends, true);
+  }
   for (const v of [a + 0.08, b - 0.08]) {
     face.rail('metal', [v, y - 0.20, 0.72], [v, y - 0.68, 0.032], 0.018, 0x615e53);
     face.rail('metal', [v, y - 0.20, 0.72], [v, y, 0.032], 0.017, 0x615e53);
@@ -841,6 +941,17 @@ function shopfront(batch, face, width, shade, style, signKey = null) {
       windowFrame(face, u, door ? 0.19 : 0.45, columnWidth - 0.025, door ? 2.13 : 1.86, 0.004, { glass, color: 0x2d3530, trim: null, columns: 1, horizontal: 1, reveal: 0.15 });
       if (!door) face.block('solid', u, 0.31, -0.146, columnWidth - 0.025, 0.285, 0.073, 0x3f4b43);
       if (door) face.block('metal', u + columnWidth * 0.34, 1.22, -0.086, 0.03, 0.19, 0.037, 0xaaa796);
+      if (!door && i % 2 === 0) {
+        const colors = style === 'restaurant' ? [0xd1bc91, 0xb88757, 0xe3cd98] : [0xe2dbc1, 0x98846d, 0xadb494];
+        for (let j = 0; j < 3; j++) {
+          const cx = u + (j - 1) * columnWidth * 0.24;
+          const cy = 0.91 + (j % 2) * 0.10;
+          face.plate('solid', cx, cy, -0.139, columnWidth * 0.16, 0.29, colors[j]);
+          for (let row = 0; row < 4; row++) {
+            face.plate('solid', cx, cy + 0.065 - row * 0.039, -0.137, columnWidth * (0.085 + (row % 2) * 0.03), 0.011, 0x5b5142);
+          }
+        }
+      }
     }
   }
   const signWidth = width - 0.20;
@@ -878,6 +989,14 @@ function tenement(batch, x, z, angle, width, depth, floors, palette, style, vari
       windowFrame(f, item.u, item.y, item.w, item.h, 0, { color: palette.frame, glass, trim: null, horizontal: 1, columns: variant === 1 ? 2 : 3, reveal: 0.127 });
       f.block('plaster', item.u, item.y + item.h + 0.095, 0.07, item.w + 0.22, 0.093, 0.33, palette.trim);
       f.block('plaster', item.u, item.y - 0.04, 0.06, item.w + 0.125, 0.11, 0.24, palette.band);
+      if ((floor + i + variant) % 4 === 0) {
+        const cloth = (i + floor) % 2 === 0 ? 0xb9ad91 : 0x859c95;
+        for (let fold = 0; fold < 6; fold++) {
+          const u = item.u - item.w * (0.39 - fold * 0.039);
+          f.plate('solid', u, item.y + item.h * 0.59, -0.121, item.w * 0.038, item.h * (0.77 + fold * 0.034),
+            new THREE.Color(cloth).multiplyScalar(fold % 2 ? 0.82 : 1).getHex());
+        }
+      }
       if ((floor + i + variant) % 3 !== 2) airConditioner(f, item.u + item.w * 0.29, item.y - 0.24, 0.168, floor + i);
       if (variant === 2 && i === 1) {
         f.block('plaster', item.u, base + 0.41, 0.20, item.w + 0.42, 0.19, 0.58, palette.band);
@@ -911,6 +1030,16 @@ function tenement(batch, x, z, angle, width, depth, floors, palette, style, vari
   f.block('plaster', width / 2, top + 0.215, 0.01, width + 0.09, 0.36, 0.19, palette.wall);
   f.block('plaster', width / 2, top + 0.417, 0.01, width + 0.14, 0.071, 0.25, palette.trim);
   f.block('plaster', width * 0.68, top + 0.63, -depth * 0.39, width * 0.26, 1.12, depth * 0.32, palette.band);
+  const tankX = width * 0.30;
+  const tankZ = -depth * 0.64;
+  for (const u of [tankX - 0.28, tankX + 0.28]) f.block('stone', u, top + 0.14, tankZ, 0.14, 0.24, 0.69, 0x746f62);
+  batch.stamp('metal', DISC, f.point(tankX, top + 0.53, tankZ), [0.39, 0.60, 0.39], 0x899696);
+  for (const y of [0.33, 0.49, 0.66, 0.82]) {
+    batch.stamp('metal', DISC, f.point(tankX, top + y, tankZ), [0.40, 0.022, 0.40], 0x85908d);
+  }
+  batch.stamp('metal', DISC, f.point(tankX, top + 0.85, tankZ), [0.15, 0.05, 0.15], 0x626f6d);
+  f.rail('metal', [tankX + 0.35, top + 0.44, tankZ], [tankX + 0.53, top + 0.44, tankZ], 0.025, 0x646b67);
+  f.rail('metal', [tankX + 0.53, top + 0.44, tankZ], [tankX + 0.53, top + 0.1, tankZ], 0.024, 0x646b67);
   f.rail('metal', [width * 0.74, top + 0.95, -depth * 0.36], [width * 0.74, top + 2.40, -depth * 0.36], 0.016, 0x555c55);
   f.rail('metal', [width * 0.30, top + 1.94, -depth * 0.50], [width * 0.80, top + 2.23, -depth * 0.34], 0.010, 0x58625c);
   for (let i = 0; i < 5; i++) f.rail('metal', [width * (0.32 + i * 0.075), top + 1.94 + i * 0.042, -depth * 0.50 + i * 0.152], [width * (0.31 + i * 0.075), top + 1.98 + i * 0.042, -depth * 0.28 + i * 0.152], 0.009, 0x59625b);
@@ -921,18 +1050,38 @@ function tenement(batch, x, z, angle, width, depth, floors, palette, style, vari
 function tree(batch, x, z, height, size) {
   const { random } = batch;
   const base = [x, 0.141, z];
-  const fork = [x + 0.10, height * 0.58, z - 0.12];
-  batch.bar('solid', base, fork, 0.13, 0x544d3d);
-  batch.box('stone', x, 0.145, z, 0.79, 0.021, 0.80, 0x635a49);
-  const green = [0x506048, 0x5c6e4a, 0x6a764b, 0x7d8558, 0x3d5541, 0x455b3b];
-  for (let i = 0; i < 8; i++) {
-    const theta = i * 2.39996;
-    const end = [fork[0] + Math.cos(theta) * size * 0.74, height * (0.77 + random() * 0.17), fork[2] + Math.sin(theta) * size * 0.70];
-    batch.bar('solid', fork, end, 0.052 + random() * 0.018, 0x615744);
-    for (let leaf = 0; leaf < 8; leaf++) {
-      const pick = () => size * (0.26 + random() * 0.26);
-      const p = [end[0] + (random() - 0.5) * size * 0.9, end[1] + (random() - 0.43) * size * 1.2, end[2] + (random() - 0.5) * size * 0.9];
-      batch.stamp('solid', LEAF, p, [pick(), pick(), pick()], green[Math.floor(random() * green.length)], random() * Math.PI);
+  const fork = [x + 0.14, height * 0.57, z - 0.10];
+  const bend = [(base[0] + fork[0]) * 0.5 - 0.06, height * 0.29, z + 0.04];
+  batch.bar('solid', base, bend, 0.16, 0x514b3d, TRUNK);
+  batch.bar('solid', bend, fork, 0.10, 0x615744, TRUNK);
+  batch.box('stone', x, 0.152, z, 0.79, 0.028, 0.80, 0x555045);
+  for (const side of [-1, 1]) {
+    batch.box('metal', x + side * 0.379, 0.163, z, 0.025, 0.012, 0.79, 0x6c6d60);
+    for (let i = -4; i <= 4; i++) {
+      batch.box('metal', x + side * 0.233, 0.166, z + 0.082 * i, 0.26, 0.014, 0.018, 0x606457);
+    }
+  }
+
+  const green = [0x5b7150, 0x4d6945, 0x748454, 0x526a43, 0x657747, 0x527354];
+  const phase = random() * Math.PI * 2;
+  for (let branch = 0; branch < 8; branch++) {
+    const theta = phase + branch * 2.39996;
+    const width = size * (0.43 + random() * 0.49);
+    const u = Math.cos(theta) * width;
+    const v = Math.sin(theta) * width;
+    const rise = height * (0.73 + random() * 0.21);
+    const joint = [fork[0] + u * 0.47, (fork[1] + rise) * 0.5 + 0.11, fork[2] + v * 0.44];
+    const end = [fork[0] + u, rise, fork[2] + v];
+    batch.bar('solid', fork, joint, 0.065, 0x5e5643, TRUNK);
+    batch.bar('solid', joint, end, 0.036, 0x695d46, TRUNK);
+
+    for (let leaf = 0; leaf < 10; leaf++) {
+      const azimuth = theta + leaf * 2.39996;
+      const offset = size * (0.05 + random() * 0.39);
+      const center = [end[0] + Math.cos(azimuth) * offset, rise + (random() - 0.37) * size * 0.73, end[2] + Math.sin(azimuth) * offset];
+      const radius = size * (0.15 + random() * 0.28);
+      const color = green[Math.floor(random() * green.length)];
+      batch.stamp('solid', CANOPY, center, [radius * 1.12, radius * 0.76, radius], color, azimuth);
     }
   }
 }
@@ -988,7 +1137,9 @@ function surroundings(root, layer) {
     [-1.23, 7.25, 6, TENEMENTS.rose, 'shop', 2], [6.04, 6.37, 5, TENEMENTS.ochre, 'shutter', 0],
     [12.42, 6.08, 5, TENEMENTS.blue, 'shop', 1],
   ];
-  houses.forEach(([z, width, floors, palette, style, variety], i) => tenement(east, 6.17 + (i % 3) * 0.07, z, -Math.PI / 2, width, 7.5, floors, palette, style, variety));
+  const signs = ['store', 'teahouse', 'restaurant', 'hardware', 'pharmacy', 'shop'];
+  houses.forEach(([z, width, floors, palette, style, variety], i) =>
+    tenement(east, 6.17 + (i % 3) * 0.07, z, -Math.PI / 2, width, 7.5, floors, palette, style, variety, signs[i % signs.length]));
   tree(east, 5.35, -11.15, 5.50, 1.40);
   tree(east, 5.48, 9.23, 4.74, 1.31);
   tree(east, 5.18, 19.89, 5.28, 1.42);
@@ -1315,6 +1466,7 @@ export function createTaiHang() {
   };
   const roads = layer(root, 'Asphalt, paint and drainage', false);
   street(roads);
+  streetWear(roads);
   roads.finish();
   const paving = layer(root, 'Granite kerbs and pavements', false);
   sidewalks(paving);
@@ -1325,6 +1477,9 @@ export function createTaiHang() {
   const details = layer(root, 'Signs, streetlights and pedestrian rails', true);
   streetFurniture(details);
   details.finish();
+  const plants = layer(root, 'School Street storefront plants', false);
+  storefrontDetails(plants);
+  plants.finish();
   surroundings(root, layer);
   district(root, layer, materials);
 

@@ -7,8 +7,9 @@ import { createFireOutline } from './fire-outline.js';
 import { createCarPose } from './car-pose.js';
 import { createWorldLoader, getWorldEstimatedBytes } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
-import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
-import { createFreeDriveEngine } from './free-drive.js';
+import { ASPHALT_HALF_WIDTH, MAX_SPEED_KMH, createRaceEngine } from './spa-drive.js';
+import { STREET_MAX_SPEED_KMH, createFreeDriveEngine } from './free-drive.js';
+import { createTireMarks } from './tire-marks.js';
 import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
 import { createSkyDome } from './spa-enhance.js';
@@ -146,13 +147,16 @@ export async function createViewer(container, parts, events) {
   // 精确记录每个轮子/轮盖在组装态下的初始四元数与共享轮心枢轴（同侧轮盖与轮胎共享同一转向主销与滚动轴）。
   const wheelBox = new THREE.Box3();
   const axlePivotByKey = new Map();
+  const wheelLayout = [];
   for (const { id, object } of mappings) {
     const m = id.match(/^(front|rear)-wheel-(l|r)$/);
     if (!m) continue;
     wheelBox.setFromObject(object);
     const centerWorld = wheelBox.getCenter(new THREE.Vector3());
+    wheelLayout.push({ id, x: centerWorld.x, z: centerWorld.z, width: wheelBox.max.x - wheelBox.min.x });
     axlePivotByKey.set(`${m[1]}-${m[2]}`, model.worldToLocal(centerWorld));
   }
+  const wheelIndexByAxle = new Map(wheelLayout.map(({ id }, i) => [id.replace('-wheel-', '-'), i]));
 
   const wheelSpinners = mappings
     .filter(({ id }) => /^(front|rear)-(wheel|cap)-/.test(id))
@@ -174,6 +178,7 @@ export async function createViewer(container, parts, events) {
         homeQuat: object.quaternion.clone(),
         pivotRel,
         isFront: id.startsWith('front-'),
+        wheelIndex: wheelIndexByAxle.get(`${m[1]}-${m[2]}`),
       };
     });
 
@@ -184,8 +189,8 @@ export async function createViewer(container, parts, events) {
   const deltaQuat = new THREE.Quaternion();
   const wheelPivotVec = new THREE.Vector3();
 
-  function applyWheelTransform(spinRad, frontSteerRad = 0) {
-    for (const { object, home, homeQuat, pivotRel, isFront } of wheelSpinners) {
+  function applyWheelTransform(spinRad, frontSteerRad = 0, wheels) {
+    for (const { object, home, homeQuat, pivotRel, isFront, wheelIndex } of wheelSpinners) {
       const steer = isFront ? frontSteerRad : 0;
       qSpin.setFromAxisAngle(X_AXIS, spinRad);
       if (steer !== 0) {
@@ -198,6 +203,7 @@ export async function createViewer(container, parts, events) {
       object.quaternion.copy(deltaQuat).multiply(homeQuat);
       wheelPivotVec.copy(pivotRel).applyQuaternion(deltaQuat);
       object.position.copy(home).add(pivotRel).sub(wheelPivotVec);
+      object.position.y += wheels?.[wheelIndex]?.travel ?? 0;
     }
   }
 
@@ -238,6 +244,7 @@ export async function createViewer(container, parts, events) {
   scene.fog = new THREE.Fog(skyColor, fogState.near, fogState.far);
 
   const tirePlume = createPlumeSystem(scene, { color: 0xd8dce0, size: 0.026, count: 60 });
+  const tireMarks = createTireMarks(scene);
   const audio = createEngineAudio();
 
   let world;
@@ -753,9 +760,12 @@ export async function createViewer(container, parts, events) {
     return hasInput || roamVel.lengthSq() > 1e-5;
   }
 
-  // 使用预烘焙 O(1) 真实柏油高度与横坡表贴地，耗时 <0.002ms，彻底消除 27.9 万面 CPU Raycast 卡顿！
-  const surfaceState = { y: 0, bankRoll: 0, initialized: false };
   let shadowFrameToggle = 0;
+  const streetIsPaved = () => true;
+  const spaIsPaved = (wheel) => {
+    const surface = world.track.project(wheel.worldX, wheel.worldZ, spaEngine.state.trackIndex);
+    return Math.abs(surface.lateral) + wheel.width / 2 < ASPHALT_HALF_WIDTH;
+  };
 
   function stepSpaDrive(dt) {
     if (!spaEngine) return false;
@@ -787,32 +797,17 @@ export async function createViewer(container, parts, events) {
       downshiftBlip: st.downshiftBlip,
     });
 
-    // O(1) 实时查询预烘焙真实 3D 柏油高度与横坡角，上坡瞬间抬升绝不埋地穿模！
-    const surf = world?.track?.sampleSurface
-      ? world.track.sampleSurface(st.x, st.z, st.trackIndex)
-      : null;
-    const targetY = (surf ? surf.surfaceY : st.y) + 0.002;
-    const targetBank = surf ? surf.bankRoll : 0;
-    if (!surfaceState.initialized) {
-      surfaceState.initialized = true;
-      surfaceState.y = targetY;
-      surfaceState.bankRoll = targetBank;
-    } else {
-      surfaceState.y = targetY > surfaceState.y ? targetY : damp(surfaceState.y, targetY, 32, dt);
-      surfaceState.bankRoll = damp(surfaceState.bankRoll, targetBank, 18, dt);
-    }
-    const carY = surfaceState.y;
-
-    carRig.position.set(st.x, carY + st.heave, st.z);
+    const carY = st.y;
+    carRig.position.set(st.x, carY, st.z);
     carRig.rotation.order = 'YXZ';
-    carRig.rotation.set(st.pitch, st.yaw, surfaceState.bankRoll + st.roll);
-    // 真实前轮左右转向 + 四轮高速同心滚动（保留初始 +90° 姿态 + 共享主销）
-    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
+    carRig.rotation.set(st.pitch, st.yaw, st.roll);
+    applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
+    tireMarks.update(st.wheels, st.brakeSlip, spaIsPaved);
 
     // 高侧滑或冲入砂石缓冲区时，后双轮扬起烟雾/沙尘粒子
     const sinY = Math.sin(st.yaw);
     const cosY = Math.cos(st.yaw);
-    if ((st.slipIntensity > 0.22 || (st.surface === 'offtrack' && st.speedKmh > 20)) && st.speedKmh > 12) {
+    if (!st.airborne && (st.slipIntensity > 0.22 || (st.surface === 'offtrack' && st.speedKmh > 20)) && st.speedKmh > 12) {
       const dust = st.surface === 'offtrack';
       for (const side of [-0.036, 0.036]) {
         const wx = st.x - sinY * 0.068 - cosY * side;
@@ -841,7 +836,7 @@ export async function createViewer(container, parts, events) {
       renderer.shadowMap.needsUpdate = true;
     }
 
-    const speedRatio = Math.min(1, st.speedKmh / (REF_HIGH_SPEED_KMH + 20));
+    const speedRatio = Math.min(1, st.speedKmh / MAX_SPEED_KMH);
 
     if (firstPerson) {
       // 真实 F1 车手第一人称驾驶舱视角：隐藏头盔，位于 Halo 拱梁下方平视前翼与双前轮
@@ -876,6 +871,8 @@ export async function createViewer(container, parts, events) {
       const camAlpha = 1 - Math.exp(-11.5 * dt);
       if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
       else camera.position.lerp(driveCamPos, camAlpha);
+      const cameraRoadY = world.track.sampleSurface(camera.position.x, camera.position.z, st.trackIndex).surfaceY;
+      camera.position.y = Math.max(camera.position.y, cameraRoadY + 0.09);
       if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
       else controls.target.lerp(driveCamTarget, 1 - Math.exp(-14 * dt));
       camera.up.set(0, 1, 0);
@@ -915,10 +912,11 @@ export async function createViewer(container, parts, events) {
       slipIntensity: st.slipIntensity,
     });
 
-    carRig.position.set(st.x, st.heave, st.z);
+    carRig.position.set(st.x, st.y, st.z);
     carRig.rotation.order = 'YXZ';
     carRig.rotation.set(st.pitch, st.yaw, st.roll);
-    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
+    applyWheelTransform(st.wheelSpin, st.frontSteerRad, st.wheels);
+    tireMarks.update(st.wheels, st.brakeSlip, streetIsPaved);
 
     const sinY = Math.sin(st.yaw);
     const cosY = Math.cos(st.yaw);
@@ -949,7 +947,7 @@ export async function createViewer(container, parts, events) {
       renderer.shadowMap.needsUpdate = true;
     }
 
-    const speedRatio = Math.min(1, st.speedKmh / 160);
+    const speedRatio = Math.min(1, st.speedKmh / STREET_MAX_SPEED_KMH);
 
     if (firstPerson) {
       carRig.updateMatrixWorld(true);
@@ -1182,7 +1180,7 @@ export async function createViewer(container, parts, events) {
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, driveMode ? 1.5 : 2));
     renderer.setSize(width, height, false);
     fire.resize(width, height);
     const wasPortrait = camera.aspect < 0.9;
@@ -1243,12 +1241,12 @@ export async function createViewer(container, parts, events) {
   });
 
   function resetCarRig() {
-    surfaceState.initialized = false;
     driveShadowPrimed = false;
     carRig.position.set(0, 0, 0);
     carRig.rotation.set(0, 0, 0);
     applyWheelTransform(0, 0);
     tirePlume.reset();
+    tireMarks.reset();
     world?.startGantry?.setLights(0);
     syncHelmetVisibility();
     key.target.position.set(0, 0, 0);
@@ -1404,7 +1402,7 @@ export async function createViewer(container, parts, events) {
       if (mode === 'spa') {
         if (!world.track) return false;
         driveMode = 'spa';
-        spaEngine = createRaceEngine(world.track);
+        spaEngine = createRaceEngine(world.track, wheelLayout);
         streetEngine = null;
         syncHelmetVisibility();
         // 驾驶期隐藏 88 个地图铭牌省 Draw Call，并限制 DPR<=1.5 保满帧丝滑
@@ -1419,7 +1417,7 @@ export async function createViewer(container, parts, events) {
         if (!world.drive) return false;
         driveMode = 'street';
         spaEngine = null;
-        streetEngine = createFreeDriveEngine(world.drive);
+        streetEngine = createFreeDriveEngine(world.drive, wheelLayout);
         syncHelmetVisibility();
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         audio.startEngine();

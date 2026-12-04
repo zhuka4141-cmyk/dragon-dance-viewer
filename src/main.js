@@ -501,10 +501,12 @@ function releaseWheel(event) {
 }
 wheelPad.addEventListener('pointerup', releaseWheel);
 wheelPad.addEventListener('pointercancel', releaseWheel);
+wheelPad.addEventListener('lostpointercapture', releaseWheel);
 
 // 独立多点触控踏板
 function bindPedal(el, keyName, pointerKey) {
   el.addEventListener('pointerdown', (event) => {
+    if (driveInput[keyName]) return;
     driveInput[keyName] = true;
     driveInput[pointerKey] = event.pointerId;
     el.setPointerCapture(event.pointerId);
@@ -518,6 +520,7 @@ function bindPedal(el, keyName, pointerKey) {
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
 }
 bindPedal(pedalGas, 'touchGas', 'gasPointerId');
 bindPedal(pedalBrake, 'touchBrake', 'brakePointerId');

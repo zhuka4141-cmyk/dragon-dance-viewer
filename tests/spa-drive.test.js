@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Scene } from 'three';
 import {
-  REF_HIGH_SPEED_KMH,
+  MAX_SPEED_KMH,
   SPA_SCALE,
   buildSpaTrack,
   createRaceEngine,
 } from '../src/spa-drive.js';
+import { createTireMarks } from '../src/tire-marks.js';
 
-function makeOvalTrack(radius = 20, count = 240) {
+function makeOvalTrack(radius = 20, count = 240, elevation = 0.4) {
   const points = [];
   for (let i = 0; i <= count; i++) {
     const angle = (i / count) * Math.PI * 2;
     // 在起点 (0, 0, 0) 处沿 +Z 前进，逆时针形成闭环
     const x = radius * (1 - Math.cos(angle));
-    const y = Math.sin(angle * 2) * 0.4;
+    const y = Math.sin(angle * 2) * elevation;
     const z = radius * Math.sin(angle);
     points.push([x, y, z]);
   }
@@ -30,7 +32,7 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('race engine respects F1 countdown, has no hard top speed cap, and accelerates slower at higher speed', () => {
+test('race engine respects F1 countdown, eases into the limiter and caps the actual vehicle speed', () => {
   const track = makeOvalTrack(46.44, 400); // ~291.8m 近似 1:24 斯帕长度
   const engine = createRaceEngine(track);
   engine.reset();
@@ -47,12 +49,11 @@ test('race engine respects F1 countdown, has no hard top speed cap, and accelera
   }
   assert.equal(engine.state.phase, 'racing');
 
-  // 持续全油门沿赛道跑并记录经过 150 / 300 / 420 km/h 的用时，验证无封顶且速度越高加速越慢
   const dt = 1 / 60;
   let elapsed = 0;
-  let t150 = null;
-  let t300 = null;
-  let t420 = null;
+  let t100 = null;
+  let t180 = null;
+  let t240 = null;
   for (let i = 0; i < 1200; i++) {
     const proj = track.project(engine.state.x, engine.state.z, engine.state.trackIndex);
     const tangentYaw = Math.atan2(proj.tx, proj.tz);
@@ -63,18 +64,19 @@ test('race engine respects F1 countdown, has no hard top speed cap, and accelera
     engine.setInput({ throttle: 1, brake: 0, steer });
     engine.step(dt);
     elapsed += dt;
-    if (t150 === null && engine.state.speedKmh >= 150) t150 = elapsed;
-    if (t300 === null && engine.state.speedKmh >= 300) t300 = elapsed;
-    if (t420 === null && engine.state.speedKmh >= 420) t420 = elapsed;
+    const { speedKmh, vx, vy } = engine.state;
+    assert.ok(Math.hypot(vx, vy) * 3.6 * SPA_SCALE <= MAX_SPEED_KMH + 1e-9);
+    if (t100 === null && speedKmh >= 100) t100 = elapsed;
+    if (t180 === null && speedKmh >= 180) t180 = elapsed;
+    if (t240 === null && speedKmh >= 240) t240 = elapsed;
   }
-  assert.ok(engine.state.speedKmh > REF_HIGH_SPEED_KMH + 60, `expected > 420 km/h uncapped, got ${engine.state.speedKmh}`);
-  assert.ok(engine.state.speedMps * 3.6 * SPA_SCALE > 420);
+  assert.ok(engine.state.speedKmh > 243, `expected the car to come close to its limiter, got ${engine.state.speedKmh}`);
   assert.equal(engine.state.gear, 8);
-  assert.ok(t150 !== null && t300 !== null && t420 !== null);
+  assert.ok(t100 !== null && t180 !== null && t240 !== null);
 
-  const accBand1 = 150 / t150;
-  const accBand2 = 150 / (t300 - t150);
-  const accBand3 = 120 / (t420 - t300);
+  const accBand1 = 100 / t100;
+  const accBand2 = 80 / (t180 - t100);
+  const accBand3 = 60 / (t240 - t180);
   assert.ok(
     accBand1 > accBand2 && accBand2 > accBand3 && accBand3 > 0,
     `expected diminishing acceleration bands: ${accBand1.toFixed(1)} > ${accBand2.toFixed(1)} > ${accBand3.toFixed(1)}`,
@@ -96,7 +98,7 @@ test('parked idle on sloped track holds position with zero micro-creep or suspen
   engine.setInput({ throttle: 0, brake: 0, steer: 0 });
 
   for (let i = 0; i < 60; i++) engine.step(1 / 60);
-  const basePos = { x: engine.state.x, z: engine.state.z, pitch: engine.state.pitch };
+  const basePos = { x: engine.state.x, y: engine.state.y, z: engine.state.z, pitch: engine.state.pitch };
 
   // 等待进入 racing 后依然不踩油门刹车，保持 120 帧绝对静止
   for (let i = 0; i < 160; i++) {
@@ -104,11 +106,12 @@ test('parked idle on sloped track holds position with zero micro-creep or suspen
     assert.equal(engine.state.speedKmh, 0);
     assert.equal(engine.state.vx, 0);
     assert.equal(engine.state.vy, 0);
-    assert.equal(engine.state.heave, 0);
+    assert.ok(Math.abs(engine.state.y - basePos.y) < 1e-6);
+    assert.equal(engine.state.airborne, false);
   }
   assert.ok(Math.hypot(engine.state.x - basePos.x, engine.state.z - basePos.z) < 1e-9);
   assert.ok(Math.abs(engine.state.pitch - basePos.pitch) < 1e-6);
-  assert.equal(engine.state.roll, 0);
+  assert.ok(Math.abs(engine.state.roll) < 1e-6);
 });
 
 test('steering turns car, barriers prevent leaving corridor, and one full lap finishes cleanly', () => {
@@ -187,7 +190,7 @@ test('attachRoadProfile bakes banked surface heights for O(1) zero-raycast queri
 });
 
 test('wall collision slides smoothly and allows steering or reversing off the barrier without sticking', () => {
-  const track = makeOvalTrack(10, 240);
+  const track = makeOvalTrack(10, 240, 0);
   const engine = createRaceEngine(track);
   engine.reset();
   for (let i = 0; i < 100 && engine.state.phase === 'countdown'; i++) engine.step(0.05);
@@ -225,4 +228,41 @@ test('wall collision slides smoothly and allows steering or reversing off the ba
   for (let i = 0; i < 60; i++) engine.step(1 / 60);
   assert.ok(engine.state.lateral < 0.45, `car failed to reverse off wall: lateral=${engine.state.lateral.toFixed(3)}`);
   assert.ok(engine.state.vx < -0.1, `expected reverse velocity, got vx=${engine.state.vx.toFixed(3)}`);
+});
+
+test('hard braking compresses the front suspension and draws grounded tire marks that stay on the asphalt', () => {
+  const layout = [0.0725, -0.0725].flatMap((z) =>
+    [0.036, -0.036].map((x) => ({ x, z, width: 0.014 })));
+  const engine = createRaceEngine(makeOvalTrack(80, 320, 0), layout);
+  const scene = new Scene();
+  const marks = createTireMarks(scene);
+  const { geometry } = scene.getObjectByName('Brake tire marks');
+  const isPaved = () => true;
+  while (engine.state.phase === 'countdown') engine.step(1 / 60);
+  engine.setInput({ throttle: 1 });
+  for (let i = 0; i < 120; i++) {
+    const state = engine.step(1 / 60);
+    marks.update(state.wheels, state.brakeSlip, isPaved);
+  }
+  assert.equal(geometry.drawRange.count, 0);
+
+  engine.setInput({ brake: 1 });
+  for (let i = 0; i < 14; i++) {
+    const state = engine.step(1 / 60);
+    marks.update(state.wheels, state.brakeSlip, isPaved);
+  }
+  assert.ok(engine.state.wheels[0].travel > engine.state.wheels[2].travel + 0.002);
+  const count = geometry.drawRange.count;
+  assert.ok(count > 0);
+
+  engine.setInput({});
+  for (let i = 0; i < 12; i++) {
+    const state = engine.step(1 / 60);
+    marks.update(state.wheels, state.brakeSlip, isPaved);
+  }
+  assert.equal(geometry.drawRange.count, count);
+  marks.update(engine.state.wheels.map((wheel) => ({ ...wheel, grounded: false })), 1, isPaved);
+  assert.equal(geometry.drawRange.count, count);
+  marks.reset();
+  assert.equal(geometry.drawRange.count, 0);
 });
