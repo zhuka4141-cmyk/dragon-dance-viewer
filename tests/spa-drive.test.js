@@ -31,7 +31,7 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('race engine respects F1 countdown and enforces 250 km/h speed cap', () => {
+test('race engine respects F1 countdown and reaches 350 km/h F1 top speed cap', () => {
   const track = makeOvalTrack(46.44, 400); // ~291.8m 近似 1:24 斯帕长度
   const engine = createRaceEngine(track);
   engine.reset();
@@ -48,8 +48,8 @@ test('race engine respects F1 countdown and enforces 250 km/h speed cap', () => 
   }
   assert.equal(engine.state.phase, 'racing');
 
-  // 长时间全油门加速，最高车速严格封顶 250 km/h
-  for (let i = 0; i < 600; i++) {
+  // 长时间全油门加速，最高车速应冲上 330+ km/h 并严格封顶 350 km/h
+  for (let i = 0; i < 720; i++) {
     // 轻微沿轨道中心线纠偏以保持在柏油路面
     const proj = track.project(engine.state.x, engine.state.z, engine.state.trackIndex);
     const tangentYaw = Math.atan2(proj.tx, proj.tz);
@@ -60,7 +60,7 @@ test('race engine respects F1 countdown and enforces 250 km/h speed cap', () => 
     engine.setInput({ throttle: 1, brake: 0, steer });
     engine.step(1 / 60);
   }
-  assert.ok(engine.state.speedKmh > 235 && engine.state.speedKmh <= MAX_SPEED_KMH + 0.01, `got ${engine.state.speedKmh}`);
+  assert.ok(engine.state.speedKmh > 330 && engine.state.speedKmh <= MAX_SPEED_KMH + 0.01, `got ${engine.state.speedKmh}`);
   assert.ok(engine.state.speedMps <= MAX_SPEED_MPS + 1e-5);
   assert.ok(engine.state.gear >= 7 && engine.state.gear <= 8);
 });

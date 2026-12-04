@@ -7,7 +7,7 @@ import { createFireOutline } from './fire-outline.js';
 import { createCarPose } from './car-pose.js';
 import { createWorldLoader, getWorldEstimatedBytes } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
-import { createDragRaceEngine, createRaceEngine } from './spa-drive.js';
+import { MAX_SPEED_KMH, createDragRaceEngine, createRaceEngine } from './spa-drive.js';
 import { createEngineAudio } from './engine-audio.js';
 import { createSkyDome } from './spa-enhance.js';
 
@@ -799,11 +799,12 @@ export async function createViewer(container, parts, events) {
       renderer.shadowMap.needsUpdate = true;
     }
 
-    // 真实 F1 动感追尾机位（跟随车尾实际速度矢量与侧滑，过弯更有贴地速度感）
-    const speedRatio = Math.min(1, st.speedKmh / 250);
-    const backDist = 0.42 + speedRatio * 0.09;
-    const height = 0.155 + speedRatio * 0.022;
-    const kerbShake = st.surface === 'kerb' && st.speedKmh > 25 ? (Math.random() - 0.5) * 0.0035 : 0;
+    // 真实 F1 动感追尾机位（跟随车尾实际速度矢量与侧滑，300+ km/h 视野拉开与微幅路感振动）
+    const speedRatio = Math.min(1, st.speedKmh / MAX_SPEED_KMH);
+    const backDist = 0.42 + speedRatio * 0.11;
+    const height = 0.152 + speedRatio * 0.024;
+    const highSpeedBuzz = speedRatio > 0.72 ? (Math.random() - 0.5) * 0.0012 * (speedRatio - 0.72) : 0;
+    const kerbShake = (st.surface === 'kerb' && st.speedKmh > 25 ? (Math.random() - 0.5) * 0.0035 : 0) + highSpeedBuzz;
 
     driveCamPos.set(
       st.x - sinY * backDist - cosY * st.steerAngle * 0.055,
@@ -811,15 +812,15 @@ export async function createViewer(container, parts, events) {
       st.z - cosY * backDist + sinY * st.steerAngle * 0.055,
     );
     driveCamTarget.set(
-      st.x + sinY * (0.3 + speedRatio * 0.28) - cosY * st.steerAngle * 0.03,
+      st.x + sinY * (0.3 + speedRatio * 0.34) - cosY * st.steerAngle * 0.03,
       carY + 0.054,
-      st.z + cosY * (0.3 + speedRatio * 0.28) + sinY * st.steerAngle * 0.03,
+      st.z + cosY * (0.3 + speedRatio * 0.34) + sinY * st.steerAngle * 0.03,
     );
 
     const camAlpha = 1 - Math.exp(-11.5 * dt);
     camera.position.lerp(driveCamPos, camAlpha);
     controls.target.lerp(driveCamTarget, 1 - Math.exp(-14 * dt));
-    camera.fov = damp(camera.fov, 44 + speedRatio * 13, 7, dt);
+    camera.fov = damp(camera.fov, 44 + speedRatio * 17, 7, dt);
     camera.near = 0.01;
     camera.updateProjectionMatrix();
     camera.lookAt(controls.target);

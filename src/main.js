@@ -2,6 +2,7 @@ import './style.css';
 import { descriptions } from './parts.js';
 import { initScenePicker } from './backgrounds.js';
 import { clampDt, damp } from './motion.js';
+import { MAX_SPEED_KMH } from './spa-drive.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
 import driveIcon from 'lucide/icons/flag.svg?raw';
@@ -535,7 +536,7 @@ function updateDriveTelemetry(data) {
     steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
 
     if (data.phase === 'finished') {
-      const avgKmh = data.lapTime > 0 ? Math.min(250, (7.004 / (data.lapTime / 3600))) : 0;
+      const avgKmh = data.lapTime > 0 ? Math.min(MAX_SPEED_KMH, 7.004 / (data.lapTime / 3600)) : 0;
       finishLapTime.textContent = formatLapTime(data.lapTime);
       finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
       finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;

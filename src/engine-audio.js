@@ -169,7 +169,7 @@ export function createEngineAudio() {
     tireFilter.frequency.setTargetAtTime(surface === 'offtrack' ? 680 : 1250 + slipIntensity * 520, now, 0.04);
     tireGain.gain.setTargetAtTime(Math.max(0.0001, tireVol), now, 0.04);
 
-    const windVol = Math.pow(Math.min(1, speedKmh / 250), 2) * 0.13;
+    const windVol = Math.pow(Math.min(1, speedKmh / 350), 2) * 0.16;
     windGain.gain.setTargetAtTime(Math.max(0.0001, windVol), now, 0.06);
   }
 

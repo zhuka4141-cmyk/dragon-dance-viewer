@@ -1,8 +1,8 @@
 import { clampDt, damp } from './motion.js';
 
 export const SPA_SCALE = 24;
-export const MAX_SPEED_KMH = 250;
-export const MAX_SPEED_MPS = MAX_SPEED_KMH / 3.6 / SPA_SCALE; // 2.8935 m/s (1:24 等效 250 km/h)
+export const MAX_SPEED_KMH = 350;
+export const MAX_SPEED_MPS = MAX_SPEED_KMH / 3.6 / SPA_SCALE; // 4.0509 m/s (1:24 等效 F1 350 km/h)
 export const ASPHALT_HALF_WIDTH = 0.255;
 export const KERB_HALF_WIDTH = 0.345;
 export const CORRIDOR_HALF_WIDTH = 0.56;
@@ -11,7 +11,7 @@ export const CORRIDOR_HALF_WIDTH = 0.56;
 const WHEELBASE = 0.145;
 const LF = 0.070;
 const LR = 0.075;
-const GEAR_LIMITS_KMH = [0, 56, 92, 128, 160, 190, 216, 236, 250];
+const GEAR_LIMITS_KMH = [0, 82, 132, 178, 222, 260, 294, 324, 350];
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
 
@@ -285,7 +285,7 @@ function computeGearAndRpm(speedKmh, throttle, reversing) {
  * 斯帕 1:24 极致真实 F1 单圈赛车动力学引擎：
  * - 阿克曼几何 + 速度敏感转向角 + 前后轴 Pacejka 侧滑角抓地模型
  * - 空气动力学下压力（∝ v²）+ 前后载荷转移（刹车点头/加速抬头/弯道侧倾）
- * - 8 挡自动变速箱 + 换挡顿挫与降挡自动补油 + 250 km/h 严格极速封顶
+ * - 8 挡自动变速箱 + 换挡顿挫与降挡自动补油 + 350 km/h F1 极速调校
  */
 export function createRaceEngine(track) {
   const input = { steer: 0, throttle: 0, brake: 0 };
@@ -401,11 +401,11 @@ export function createRaceEngine(track) {
     const brake = finished ? 0.55 : input.brake;
     const steerInput = finished ? 0 : input.steer;
 
-    // 方向盘平滑阻尼 + 速度自适应转向比（低速满舵 ±24° 过发卡弯，250 km/h 收紧至 ±5.2° 稳健走高速弯）
+    // 方向盘平滑阻尼 + 速度自适应转向比（低速满舵 ±24° 过发卡弯，350 km/h 收紧至 ±4.8° 稳健劈高速弯）
     const speedRatio = Math.min(1, Math.abs(state.vx) / MAX_SPEED_MPS);
     const steerSpeed = Math.abs(steerInput) > Math.abs(state.steerAngle) ? 13 : 17;
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
-    const maxWheelSteerRad = 0.42 * (1 - 0.78 * Math.pow(speedRatio, 0.72));
+    const maxWheelSteerRad = 0.42 * (1 - 0.8 * Math.pow(speedRatio, 0.72));
     // 右转 steerAngle > 0 -> 轮胎顺时针转（Three.js Y 轴 rotation.y 为负值）
     const deltaRight = state.steerAngle * maxWheelSteerRad;
     state.frontSteerRad = -deltaRight;
@@ -417,24 +417,24 @@ export function createRaceEngine(track) {
     const surfaceGrip = state.surface === 'asphalt' ? 1.0 : state.surface === 'kerb' ? 0.90 : 0.56;
     const surfaceDrag = state.surface === 'asphalt' ? 0.08 : state.surface === 'kerb' ? 0.22 : 1.1;
 
-    // 1. 空气动力学下压力（随车速平方增长）与前后载荷转移
-    const downforce = 1 + 1.45 * speedRatio * speedRatio;
+    // 1. 空气动力学下压力（随车速平方剧增，300+ km/h 高速弯牢牢咬地）与前后载荷转移
+    const downforce = 1 + 1.95 * speedRatio * speedRatio;
     const projBefore = track.project(state.x, state.z, state.trackIndex);
     const headingDot = Math.sin(state.yaw) * projBefore.tx + Math.cos(state.yaw) * projBefore.tz;
     const gravityAccel = -projBefore.grade * headingDot * 0.41;
 
-    // 2. 纵向动力学（升挡 65ms 瞬间微收油、强力碳陶制动、气动风阻）
-    const shiftCut = state.shiftFlash > 0.04 ? 0.65 : 1;
-    const peakAccel = 1.04;
-    const driveAccel = throttle * peakAccel * shiftCut * (1 - 0.34 * speedRatio * speedRatio) * surfaceGrip;
-    const aeroDrag = 0.023 * state.vx * Math.abs(state.vx);
+    // 2. 纵向动力学（F1 级爆发加速、升挡瞬间微收油、强力碳陶重刹、气动风阻）
+    const shiftCut = state.shiftFlash > 0.04 ? 0.68 : 1;
+    const peakAccel = 1.52;
+    const driveAccel = throttle * peakAccel * shiftCut * (1 - 0.36 * speedRatio * speedRatio) * surfaceGrip;
+    const aeroDrag = 0.017 * state.vx * Math.abs(state.vx);
     const rollDrag = surfaceDrag * state.vx;
     let ax = driveAccel - aeroDrag - rollDrag + gravityAccel;
 
     let brakeForce = 0;
     if (brake > 0.02) {
       if (state.vx > 0.03) {
-        brakeForce = brake * 1.48 * surfaceGrip * (0.85 + 0.35 * speedRatio);
+        brakeForce = brake * 2.15 * surfaceGrip * (0.85 + 0.45 * speedRatio);
         ax -= brakeForce;
       } else if (!finished) {
         ax -= brake * 0.36;
@@ -457,9 +457,9 @@ export function createRaceEngine(track) {
       const slipDrag = Math.min(0.45, Math.abs(state.vy) * 0.55) * Math.sign(state.vx);
       state.vx += (ax - slipDrag) * h;
 
-      // 最高速度硬封顶 250 km/h（出草地限速 ~155 km/h），倒车限速 35 km/h
-      const maxAllowedMps = state.surface === 'offtrack' ? MAX_SPEED_MPS * 0.64 : MAX_SPEED_MPS;
-      const minReverseMps = -(35 / 3.6 / SPA_SCALE);
+      // 最高速度 350 km/h（出草地限速 ~168 km/h），倒车限速 40 km/h
+      const maxAllowedMps = state.surface === 'offtrack' ? MAX_SPEED_MPS * 0.48 : MAX_SPEED_MPS;
+      const minReverseMps = -(40 / 3.6 / SPA_SCALE);
       if (state.vx > maxAllowedMps) {
         state.vx = damp(state.vx, maxAllowedMps, 7, h);
         if (state.vx > MAX_SPEED_MPS) state.vx = MAX_SPEED_MPS;
