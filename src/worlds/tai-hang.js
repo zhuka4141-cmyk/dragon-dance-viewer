@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import {
+  BLOCKS,
+  FESTIVAL,
+  HERO_RESERVED,
+  OUTER,
+  STREETS,
+  TAI_HANG_SCALE,
+  TEMPLE,
+  toSceneStreets,
+} from './tai-hang-layout.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const PIPE = new THREE.CylinderGeometry(1, 1, 1, 10);
@@ -71,9 +81,11 @@ function surfaceMaps(name, seed, base, levels) {
 const SIGN_SIZE = 1024;
 const SIGNS = {
   museum: [8, 8, 1008, 150], school: [8, 172, 570, 160], lane: [8, 346, 570, 150],
-  heritage: [590, 172, 426, 190], parking: [768, 384, 248, 342],
+  heritage: [590, 172, 426, 190], hardware: [590, 372, 170, 130], parking: [768, 384, 248, 342],
   restaurant: [8, 514, 736, 106], shop: [8, 640, 736, 138],
   address: [768, 744, 248, 153], menu: [500, 796, 228, 220],
+  temple: [8, 800, 300, 100], pharmacy: [312, 800, 180, 100],
+  teahouse: [8, 905, 240, 105], store: [252, 905, 240, 105],
 };
 
 function makeSignAtlas() {
@@ -143,6 +155,22 @@ function makeSignAtlas() {
       ctx.fillRect(40, y, w - 112 + y % 21, 3);
       ctx.fillRect(w - 61, y, 22, 3);
     }
+  });
+  sign('temple', '#5c1414', '#d8b468', (w, h) => {
+    text('\u84ee\u82b1\u5bae', w / 2, h / 2 + 2, w - 40, 62, '#f5dc93');
+  });
+  sign('teahouse', '#a82c24', '#f2e4c4', (w, h) => {
+    text('\u8336\u9910\u5ef3', w / 2, h / 2 + 2, w - 34, 56, '#fff4dc');
+  });
+  sign('store', '#2a5a4e', '#d9caa2', (w) => {
+    text('\u58eb\u591a', w / 2, 40, w - 30, 44, '#f5edd6');
+    text('STORE', w / 2, 81, w - 34, 24, '#e2d4ae');
+  });
+  sign('pharmacy', '#f2eee4', '#2e5e46', (w, h) => {
+    text('\u85e5\u623f', w / 2, h / 2 + 2, w - 28, 56, '#1f4f38');
+  });
+  sign('hardware', '#2e3e4f', '#c7b589', (w, h) => {
+    text('\u4e94\u91d1', w / 2, h / 2 + 2, w - 26, 56, '#efe6ce');
   });
   const map = new THREE.CanvasTexture(canvas);
   map.name = 'Tai Hang hand-lettered signs';
@@ -580,10 +608,10 @@ function street(batch) {
   const xBack = 4.68;
   const zFront = -46;
   const zBack = 34;
-  groundRect(batch, 'road', (-72 + xFront) / 2, -6, xFront + 72, 146, 0, HEX.asphalt);
-  groundRect(batch, 'road', (72 + xBack) / 2, -6, 72 - xBack, 146, 0, HEX.asphalt);
-  groundRect(batch, 'road', 0, (-79 + zFront) / 2, xBack - xFront, zFront + 79, 0, HEX.asphalt);
-  groundRect(batch, 'road', 0, (67 + zBack) / 2, xBack - xFront, 67 - zBack, 0, HEX.asphalt);
+  groundRect(batch, 'road', (-125 + xFront) / 2, -25, xFront + 125, 220, 0, HEX.asphalt);
+  groundRect(batch, 'road', (125 + xBack) / 2, -25, 125 - xBack, 220, 0, HEX.asphalt);
+  groundRect(batch, 'road', 0, (-135 + zFront) / 2, xBack - xFront, zFront + 135, 0, HEX.asphalt);
+  groundRect(batch, 'road', 0, (85 + zBack) / 2, xBack - xFront, 85 - zBack, 0, HEX.asphalt);
   const camberShade = (i, j) => i === 0 || j === 0 || i === 14 || j === 20
     ? HEX.asphalt
     : ASPHALT.clone().multiplyScalar(0.99 + Math.cos(i * 2.65 + j * 0.77) * 0.043 + Math.sin(j * 3.11) * 0.027).getHex();
@@ -790,7 +818,7 @@ function awning(batch, face, u, y, width, shade, ends) {
   }
 }
 
-function shopfront(batch, face, width, shade, style) {
+function shopfront(batch, face, width, shade, style, signKey = null) {
   const top = 2.99;
   const opening = { u: width / 2, w: width - 0.92, y: 0.165, h: 2.22 };
   const left = 0.46;
@@ -815,8 +843,9 @@ function shopfront(batch, face, width, shade, style) {
     }
   }
   const signWidth = width - 0.20;
+  const resolvedSign = signKey ?? (style === 'restaurant' ? 'restaurant' : 'shop');
   face.block('plaster', width / 2, 2.66, 0.10, signWidth, 0.59, 0.21, style === 'restaurant' ? 0xcac1aa : 0x64726b);
-  letter(face, style === 'restaurant' ? 'restaurant' : 'shop', width / 2, 2.67, 0.210, signWidth - 0.06, 0.50);
+  letter(face, resolvedSign, width / 2, 2.67, 0.210, signWidth - 0.06, 0.50);
   if (style !== 'restaurant') awning(batch, face, width / 2, 2.46, width - 0.13, 0x536e69, 0x657973);
 }
 
@@ -828,13 +857,13 @@ const TENEMENTS = {
   blue: { wall: 0x87938b, band: 0x657772, trim: 0x9daca4, glass: 0x4e6060, frame: 0x7d8b82 },
 };
 
-function tenement(batch, x, z, angle, width, depth, floors, palette, style, variant = 0) {
+function tenement(batch, x, z, angle, width, depth, floors, palette, style, variant = 0, signKey = null) {
   const f = front(batch, x, z, angle);
   const bays = width > 7.3 ? 4 : 3;
   const step = width / bays;
   const upperHeight = variant === 1 ? 2.90 : 2.69;
   const top = 3.0 + (floors - 1) * upperHeight;
-  shopfront(batch, f, width, palette.wall, style);
+  shopfront(batch, f, width, palette.wall, style, signKey);
   for (let floor = 1; floor < floors; floor++) {
     const base = 3.0 + (floor - 1) * upperHeight;
     const windows = Array.from({ length: bays }, (_, col) => ({
@@ -969,9 +998,305 @@ function surroundings(root, layer) {
   skylineTower(towers, -11.9, -25.5, 6.3, 10.1, 13, 0xa97763, 0xba9987, 0x6a807f, 0);
   skylineTower(towers, -19.2, -7.3, 8.0, 6.2, 12, 0x6d7f84, 0xb3b6ad, 0x65818a, 2);
   skylineTower(towers, -22.6, 5.8, 7.7, 8.6, 9, 0x8a928a, 0xadaf9f, 0x758680, 1);
-  skylineTower(towers, 1.4, -38.8, 9.1, 6.8, 9, 0x7a898b, 0xafb7af, 0x758786, 2);
   skylineTower(towers, 17.8, 3.0, 8.2, 11.6, 11, 0x818e8b, 0xa2aba3, 0x728a8a, 1);
   towers.finish();
+}
+
+/** 从轴对齐矩形中切掉保留区，返回不重叠矩形片区数组。 */
+function subtractRect(rect, cutouts) {
+  let rects = [{ ...rect }];
+  for (const cut of cutouts) {
+    const next = [];
+    for (const r of rects) {
+      if (cut.x1 <= r.x0 + 1e-4 || cut.x0 >= r.x1 - 1e-4 || cut.z1 <= r.z0 + 1e-4 || cut.z0 >= r.z1 - 1e-4) {
+        next.push(r);
+        continue;
+      }
+      if (cut.x0 > r.x0 + 1e-4) next.push({ x0: r.x0, x1: cut.x0, z0: r.z0, z1: r.z1 });
+      if (cut.x1 < r.x1 - 1e-4) next.push({ x0: cut.x1, x1: r.x1, z0: r.z0, z1: r.z1 });
+      const midX0 = Math.max(r.x0, cut.x0);
+      const midX1 = Math.min(r.x1, cut.x1);
+      if (midX1 - midX0 > 1e-4) {
+        if (cut.z0 > r.z0 + 1e-4) next.push({ x0: midX0, x1: midX1, z0: r.z0, z1: cut.z0 });
+        if (cut.z1 < r.z1 - 1e-4) next.push({ x0: midX0, x1: midX1, z0: cut.z1, z1: r.z1 });
+      }
+    }
+    rects = next;
+  }
+  return rects;
+}
+
+/** 从 1D 区间 [a, b] 中扣除一组避让区间。 */
+function subtractSpan(a, b, skips) {
+  let spans = [[a, b]];
+  for (const [sa, sb] of skips) {
+    const next = [];
+    for (const [u0, u1] of spans) {
+      if (sb <= u0 + 1e-4 || sa >= u1 - 1e-4) {
+        next.push([u0, u1]);
+        continue;
+      }
+      if (sa > u0 + 0.5) next.push([u0, sa]);
+      if (sb < u1 - 0.5) next.push([sb, u1]);
+    }
+    spans = next;
+  }
+  return spans;
+}
+
+/** 建大坑街坊歷史古廟蓮花宮（坐東朝西面向浣紗街）。 */
+function temple(batch) {
+  const { x0, x1, z0, z1, centerZ } = TEMPLE;
+  const cx = (x0 + x1) / 2;
+  // 花崗岩台基與西向門前石階
+  batch.box('stone', cx, 0.225, centerZ, x1 - x0, 0.45, z1 - z0, 0xa8a296);
+  for (let i = 0; i < 3; i++) {
+    batch.box('stone', x0 - 0.45 + i * 0.22, 0.19 + i * 0.09, centerZ, 0.34, 0.09, 5.4, 0x9b9589);
+  }
+
+  // 前殿八角亭（前敞朱柱，後半圍牆）
+  const fx = x0 + 4.4;
+  const r = 4.4;
+  const wallH = 4.8;
+  const f = front(batch, x0 + 0.15, centerZ, -Math.PI / 2);
+  // 門前花崗岩小護欄與香爐
+  batch.box('stone', x0 + 1.3, 0.62, centerZ, 0.9, 0.42, 0.9, 0x8e897d);
+  batch.bar('metal', [x0 + 1.3, 0.83, centerZ], [x0 + 1.3, 1.35, centerZ], 0.36, 0x5c2d23);
+  batch.bar('metal', [x0 + 1.3, 1.35, centerZ], [x0 + 1.3, 1.48, centerZ], 0.42, 0xb88b43);
+
+  for (let i = 0; i < 8; i++) {
+    const theta = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const px = fx + Math.cos(theta) * (r - 0.35);
+    const pz = centerZ + Math.sin(theta) * (r - 0.35);
+    batch.bar('solid', [px, 0.45, pz], [px, 0.45 + wallH, pz], 0.21, 0x9e251e);
+  }
+  // 半八角米白圍牆（東半側）
+  batch.box('plaster', fx + 1.6, 0.45 + wallH * 0.5, centerZ, 4.2, wallH, 6.2, HEX.cream);
+  batch.box('solid', fx - 2.6, 0.45 + wallH - 0.35, centerZ, 0.35, 0.7, 4.2, 0x9c2820);
+  // 蓮花宮紅底金字門額（面向浣紗街）
+  f.block('solid', 0, 3.85, 0.08, 3.0, 1.05, 0.22, 0x621515);
+  letter(f, 'temple', 0, 3.85, 0.20, 2.75, 0.88);
+
+  // 八角綠琉璃攢尖頂與寶珠
+  const octGeo = new THREE.CylinderGeometry(0.15, 1, 1, 8);
+  batch.stamp('solid', octGeo, [fx, 0.45 + wallH + 1.45, centerZ], [r + 0.95, 2.9, r + 0.95], 0x226845, Math.PI / 8);
+  batch.box('solid', fx, 0.45 + wallH + 0.08, centerZ, 7.6, 0.26, 7.6, 0x9c2820);
+  batch.bar('metal', [fx, 0.45 + wallH + 2.8, centerZ], [fx, 0.45 + wallH + 3.55, centerZ], 0.22, 0xd4a448);
+
+  // 後殿與雙坡琉璃屋頂
+  const bx = x1 - 4.8;
+  batch.box('plaster', bx, 0.45 + 3.0, centerZ, 9.2, 6.0, 11.4, 0xebe2cb);
+  batch.box('solid', x1 - 9.42, 2.2, centerZ, 0.14, 3.4, 2.4, 0x7a1c17);
+  for (const side of [-1, 1]) {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), side * 0.42);
+    batch.stamp('solid', BOX, [bx, 6.8 + 0.75, centerZ + side * 3.15], [9.8, 0.28, 6.9], 0x226845, q);
+  }
+  batch.box('solid', bx, 8.65, centerZ, 9.9, 0.34, 0.38, 0xd4a448);
+  for (const sx of [bx - 4.7, bx + 4.7]) {
+    batch.box('solid', sx, 8.95, centerZ, 0.35, 0.55, 0.45, 0xd4a448);
+  }
+}
+
+/** 圍合 7 條街道、街區人行道、InstancedMesh 唐樓群、蓮花宮與香港遠山背景。 */
+function district(root, layer, materials) {
+  const random = randomSource(88421);
+  const paving = layer(root, 'District sidewalks and kerbs', false);
+
+  const emitSidewalkWithKerb = (rect, curbSide) => {
+    for (const r of subtractRect(rect, HERO_RESERVED)) {
+      const w = r.x1 - r.x0;
+      const d = r.z1 - r.z0;
+      if (w < 0.05 || d < 0.05) continue;
+      paving.box('stone', (r.x0 + r.x1) / 2, 0.071, (r.z0 + r.z1) / 2, w, 0.142, d, 0xbab3a4);
+      if (curbSide === 'minX') paving.box('stone', r.x0 + 0.09, 0.144, (r.z0 + r.z1) / 2, 0.18, 0.012, d, 0xc7c0b2);
+      else if (curbSide === 'maxX') paving.box('stone', r.x1 - 0.09, 0.144, (r.z0 + r.z1) / 2, 0.18, 0.012, d, 0xc7c0b2);
+      else if (curbSide === 'minZ') paving.box('stone', (r.x0 + r.x1) / 2, 0.144, r.z0 + 0.09, w, 0.012, 0.18, 0xc7c0b2);
+      else if (curbSide === 'maxZ') paving.box('stone', (r.x0 + r.x1) / 2, 0.144, r.z1 - 0.09, w, 0.012, 0.18, 0xc7c0b2);
+    }
+  };
+
+  for (const b of BLOCKS) {
+    emitSidewalkWithKerb({ x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z0 + 3 }, 'minZ');
+    emitSidewalkWithKerb({ x0: b.x0, x1: b.x1, z0: b.z1 - 3, z1: b.z1 }, 'maxZ');
+    emitSidewalkWithKerb({ x0: b.x0, x1: b.x0 + 3, z0: b.z0 + 3, z1: b.z1 - 3 }, 'minX');
+    emitSidewalkWithKerb({ x0: b.x1 - 3, x1: b.x1, z0: b.z0 + 3, z1: b.z1 - 3 }, 'maxX');
+  }
+  for (const o of OUTER) {
+    emitSidewalkWithKerb(o.sidewalk, o.curbEdge);
+  }
+  paving.finish();
+
+  // 生成 8 種本地原點朝向 +Z 的唐樓幾何模板，並用 InstancedMesh 高效鋪滿街道
+  const variantSpecs = [
+    { width: 5.8, floors: 4, palette: TENEMENTS.rose, style: 'shutter', sign: 'teahouse', variant: 0 },
+    { width: 6.1, floors: 5, palette: TENEMENTS.green, style: 'shop', sign: 'store', variant: 1 },
+    { width: 6.4, floors: 4, palette: TENEMENTS.ochre, style: 'restaurant', sign: 'restaurant', variant: 2 },
+    { width: 6.6, floors: 5, palette: TENEMENTS.gray, style: 'shutter', sign: 'pharmacy', variant: 0 },
+    { width: 6.9, floors: 5, palette: TENEMENTS.blue, style: 'shop', sign: 'hardware', variant: 1 },
+    { width: 7.0, floors: 4, palette: TENEMENTS.rose, style: 'shop', sign: 'shop', variant: 2 },
+    { width: 7.2, floors: 5, palette: TENEMENTS.ochre, style: 'shutter', sign: 'teahouse', variant: 1 },
+    { width: 7.5, floors: 5, palette: TENEMENTS.green, style: 'shop', sign: 'store', variant: 0 },
+  ];
+
+  const depth = 7.6;
+  const templates = variantSpecs.map((spec) => {
+    const tplGroup = new THREE.Group();
+    const tplBatch = makeBatch(tplGroup, materials);
+    tenement(tplBatch, 0, 0, 0, spec.width, depth, spec.floors, spec.palette, spec.style, spec.variant, spec.sign);
+    tplBatch.finish();
+    return { width: spec.width, meshes: tplGroup.children, transforms: [] };
+  });
+
+  const pushInstance = (idx, x, z, angle, scaleX = 1) => {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, angle);
+    m.compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(scaleX, 1, 1));
+    templates[idx].transforms.push(m);
+  };
+
+  // 沿著單側臨街段以偽隨機組合緊湊填滿建築立面，末端按比例微調寬度免留空隙
+  const fillRun = (u0, u1, buildTransform) => {
+    const total = u1 - u0;
+    if (total < 4.8) return;
+    const picks = [];
+    let cursor = 0;
+    while (total - cursor > 7.6) {
+      const idx = Math.floor(random() * templates.length);
+      const w = templates[idx].width;
+      if (total - (cursor + w) < 4.5 && total - cursor <= 8.5) break;
+      picks.push({ idx, w, start: cursor });
+      cursor += w;
+    }
+    const rem = total - cursor;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < templates.length; i++) {
+      const diff = Math.abs(templates[i].width - rem);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    const lastScale = Math.max(0.7, Math.min(1.22, rem / templates[bestIdx].width));
+    for (const p of picks) {
+      const { x, z, angle } = buildTransform(u0 + p.start);
+      pushInstance(p.idx, x, z, angle, 1);
+    }
+    const { x, z, angle } = buildTransform(u0 + cursor);
+    pushInstance(bestIdx, x, z, angle, lastScale);
+  };
+
+  const heroSkipsFor = (fixedMin, fixedMax, axis) => {
+    const skips = [];
+    for (const h of HERO_RESERVED) {
+      if (axis === 'x') {
+        if (fixedMax > h.z0 + 0.1 && fixedMin < h.z1 - 0.1) skips.push([h.x0, h.x1]);
+      } else {
+        if (fixedMax > h.x0 + 0.1 && fixedMin < h.x1 - 0.1) skips.push([h.z0, h.z1]);
+      }
+    }
+    return skips;
+  };
+
+  for (const b of BLOCKS) {
+    // 北側 (z = b.z0 + 3, 朝 -Z: angle = PI, u 沿 -X -> 從 uMax 往 uMin 排)
+    for (const [xa, xb] of subtractSpan(b.x0 + 3, b.x1 - 3, heroSkipsFor(b.z0 + 3, b.z0 + 3 + depth, 'x'))) {
+      fillRun(xa, xb, (u) => ({ x: xb - (u - xa), z: b.z0 + 3, angle: Math.PI }));
+    }
+    // 南側 (z = b.z1 - 3, 朝 +Z: angle = 0, u 沿 +X)
+    for (const [xa, xb] of subtractSpan(b.x0 + 3, b.x1 - 3, heroSkipsFor(b.z1 - 3 - depth, b.z1 - 3, 'x'))) {
+      fillRun(xa, xb, (u) => ({ x: u, z: b.z1 - 3, angle: 0 }));
+    }
+    // 西側 (x = b.x0 + 3, 朝 -X: angle = -PI/2, u 沿 +Z, 兩端內縮 11m 免轉角重疊)
+    for (const [za, zb] of subtractSpan(b.z0 + 11, b.z1 - 11, heroSkipsFor(b.x0 + 3, b.x0 + 3 + depth, 'z'))) {
+      fillRun(za, zb, (u) => ({ x: b.x0 + 3, z: u, angle: -Math.PI / 2 }));
+    }
+    // 東側 (x = b.x1 - 3, 朝 +X: angle = PI/2, u 沿 -Z)
+    for (const [za, zb] of subtractSpan(b.z0 + 11, b.z1 - 11, heroSkipsFor(b.x1 - 3 - depth, b.x1 - 3, 'z'))) {
+      fillRun(za, zb, (u) => ({ x: b.x1 - 3, z: zb - (u - za), angle: Math.PI / 2 }));
+    }
+  }
+
+  // 填補書館街西側緊鄰舊唐樓北端 (-5.48, -30.9) 到 -43 的立面缺口
+  fillRun(-43.0, -30.9, (u) => ({ x: -5.48, z: -30.9 - (u - -43.0), angle: Math.PI / 2 }));
+
+  // 外圈單側臨街唐樓
+  for (const o of OUTER) {
+    const skips = o.skipZ ? [o.skipZ] : [];
+    for (const [ua, ub] of subtractSpan(o.range[0], o.range[1], skips)) {
+      fillRun(ua, ub, (u) => {
+        if (o.id === 'west') return { x: o.facade, z: ub - (u - ua), angle: o.angle };
+        if (o.id === 'east') return { x: o.facade, z: u, angle: o.angle };
+        if (o.id === 'north') return { x: u, z: o.facade, angle: o.angle };
+        return { x: ub - (u - ua), z: o.facade, angle: o.angle };
+      });
+    }
+  }
+
+  const instancedGroup = new THREE.Group();
+  instancedGroup.name = 'District instanced tenements';
+  for (const tpl of templates) {
+    const count = tpl.transforms.length;
+    if (count === 0) continue;
+    for (const srcMesh of tpl.meshes) {
+      const im = new THREE.InstancedMesh(srcMesh.geometry, srcMesh.material, count);
+      im.castShadow = srcMesh.castShadow;
+      im.receiveShadow = srcMesh.receiveShadow;
+      for (let i = 0; i < count; i++) im.setMatrixAt(i, tpl.transforms[i]);
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      instancedGroup.add(im);
+    }
+  }
+  root.add(instancedGroup);
+
+  // 街區核心實心高層體塊（扣除保留區後填充街區內部並加屋頂水箱）
+  const cores = layer(root, 'District block cores', false);
+  const corePalette = [0x8c938c, 0x9fa399, 0x7e8a89, 0xa89b8a, 0x848f91];
+  for (const b of BLOCKS) {
+    const inner = { x0: b.x0 + 11, x1: b.x1 - 11, z0: b.z0 + 11, z1: b.z1 - 11 };
+    if (inner.x1 <= inner.x0 || inner.z1 <= inner.z0) continue;
+    for (const piece of subtractRect(inner, HERO_RESERVED)) {
+      const pw = piece.x1 - piece.x0;
+      const pd = piece.z1 - piece.z0;
+      if (pw * pd <= 20 || pw < 2.5 || pd < 2.5) continue;
+      const h = 14 + Math.floor(random() * 5);
+      const cx = (piece.x0 + piece.x1) / 2;
+      const cz = (piece.z0 + piece.z1) / 2;
+      const col = corePalette[Math.floor(random() * corePalette.length)];
+      cores.box('plaster', cx, 0.14 + h / 2, cz, pw - 0.6, h, pd - 0.6, col);
+      cores.box('plaster', cx - pw * 0.15, 0.14 + h + 0.9, cz + pd * 0.12, Math.min(4.2, pw * 0.3), 1.8, Math.min(4.2, pd * 0.3), 0x787e79);
+    }
+  }
+  cores.finish();
+
+  // 蓮花宮、新街路燈與外圍天際線塔樓
+  const landmarks = layer(root, 'Lin Fa Kung Temple and district lamps', true);
+  temple(landmarks);
+  for (const pole of FESTIVAL.lampPoles) {
+    lightingPole(landmarks, pole.x, pole.z, pole.angle);
+  }
+  landmarks.finish();
+
+  const outerContext = layer(root, 'Outer Tai Hang skyline and hills', false);
+  const outerTowers = [
+    [-88, -95, 11, 10, 14, 0x738184, 0xb2b8ae, 0x677e86, 0],
+    [-89, -18, 10, 12, 16, 0x86817c, 0xb7aca1, 0x738488, 1],
+    [-88, 42, 11, 11, 12, 0x7e8a87, 0xa8afa4, 0x6c8280, 2],
+    [88, -96, 12, 10, 15, 0x7f8b88, 0xa7aea5, 0x6e8587, 1],
+    [89, 28, 11, 12, 14, 0x8c8680, 0xb9aea2, 0x76888b, 0],
+    [-35, -148, 12, 10, 15, 0x778689, 0xafb6ac, 0x6b8286, 2],
+    [32, -148, 12, 10, 16, 0x838d89, 0xa9b0a6, 0x708486, 1],
+    [15, 84, 13, 10, 13, 0x7b8886, 0xb0b5ab, 0x6b8084, 0],
+  ];
+  for (const args of outerTowers) skylineTower(outerContext, ...args);
+
+  // 南面渣甸山 / 東面柏架山低多邊形遠景山丘
+  const hillGeo = new THREE.CylinderGeometry(0.16, 1, 1, 8);
+  outerContext.stamp('solid', hillGeo, [-25, 24, 195], [95, 52, 65], 0x3b5241, 0.4);
+  outerContext.stamp('solid', hillGeo, [85, 28, 198], [105, 60, 72], 0x455e49, 1.1);
+  outerContext.stamp('solid', hillGeo, [185, 26, -35], [75, 56, 115], 0x3f5745, 0.2);
+  outerContext.finish();
 }
 
 export function createTaiHang() {
@@ -1000,5 +1325,31 @@ export function createTaiHang() {
   streetFurniture(details);
   details.finish();
   surroundings(root, layer);
-  return root;
+  district(root, layer, materials);
+
+  root.scale.setScalar(1 / TAI_HANG_SCALE);
+
+  let festivalPromise = null;
+  const createFestival = () => {
+    if (!festivalPromise) {
+      festivalPromise = import('./tai-hang-festival.js').then(({ createFireDragonFestival }) => {
+        const festival = createFireDragonFestival({
+          layout: { STREETS, BLOCKS, OUTER, TEMPLE, FESTIVAL, TAI_HANG_SCALE },
+          materials,
+        });
+        root.add(festival.group);
+        return festival;
+      });
+    }
+    return festivalPromise;
+  };
+
+  return {
+    group: root,
+    drive: {
+      streets: toSceneStreets(),
+      spawn: { x: 0, z: 0, yaw: 0 },
+    },
+    createFestival,
+  };
 }
