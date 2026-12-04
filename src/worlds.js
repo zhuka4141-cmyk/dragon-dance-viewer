@@ -10,9 +10,9 @@ const worlds = {
     hemiSky: 0xd8ecff,
     hemiGround: 0x6e5f4f,
     clouds: 0.36,
-    fog: [5.5, 19],
+    fog: [4.0, 14.5],
     sunlight: 0xfff0d7,
-    light: [1.8, 4.8, -3.2],
+    light: [2.4, 4.8, 2.2],
     closeDirection: [0.16, 0.25, 0.95],
     roamBounds: { minX: -4, maxX: 3.6, minZ: -5.6, maxZ: 2.8 },
     overview: {

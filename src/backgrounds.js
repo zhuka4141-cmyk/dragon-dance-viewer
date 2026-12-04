@@ -15,7 +15,7 @@ const scenes = [
     id: 'spa',
     name: '斯帕-弗朗科尔尚赛道',
     label: 'F1 比利时大奖赛 · 1:24 全赛道',
-    credit: '1:24 斯帕全赛道微缩模型 · F1 单圈竞速',
+    credit: '真实比例 1:24 斯帕全赛道微缩模型（支持无上限极速 F1 单圈竞速）',
   },
 ];
 
@@ -104,6 +104,12 @@ export function initScenePicker(stage, setWorld, onSceneChange) {
   trigger.hidden = false;
 
   return {
+    syncScene(id) {
+      const scene = scenes.find((entry) => entry.id === id);
+      if (!scene) return;
+      stage.dataset.scene = scene.id;
+      showCurrent(scene);
+    },
     disable() {
       request++;
       options.removeAttribute('aria-busy');

@@ -284,7 +284,6 @@ main.is-fallback .scene-tools {
   pointer-events: auto;
 }
 main.is-driving .scene-tools {
-  visibility: hidden;
   opacity: 0;
   transform: translateY(-12px);
   pointer-events: none;
@@ -1240,7 +1239,9 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .lb-row { grid-template-columns: 34px 1fr 78px 62px; padding: 8px 10px; font-size: 12px; }
 }
 
-@media (orientation: landscape) and (max-height: 500px) {
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
+  main.is-driving .scene-tools { visibility: hidden; }
+
   .drive-top {
     inset: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto max(8px, env(safe-area-inset-left));
     width: auto;

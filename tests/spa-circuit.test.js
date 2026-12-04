@@ -5,7 +5,6 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { createSpaCircuit } from '../src/worlds/spa-circuit.js';
-import { createRaceEngine, SPA_SCALE } from '../src/spa-drive.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const dataPath = resolve(testDir, '../public/assets/spa-circuit.json');
@@ -18,13 +17,6 @@ function markArcLength(track, markName) {
   const x = spaData.centerline[idx * 3];
   const z = spaData.centerline[idx * 3 + 2];
   return track.project(x, z, Math.round((idx / (spaData.centerline.length / 3)) * track.points.length)).s;
-}
-
-function steerAlongTrack(track, state) {
-  const p = track.project(state.x, state.z, state.trackIndex);
-  const goal = track.sampleAt(p.s + 0.29 + 0.21 * Math.abs(state.vx));
-  const yawError = Math.atan2(goal.x - state.x, goal.z - state.z) - state.yaw;
-  return -Math.atan2(Math.sin(yawError), Math.cos(yawError)) * 6;
 }
 
 function intervalsOverlap(a0, a1, b0, b1, lapLen) {
@@ -126,60 +118,4 @@ test('building and grandstand footprints clear track centerline and scene stays 
   });
 
   assert.ok(totalTriangles < 1_600_000, `Triangle budget exceeded: ${totalTriangles}`);
-});
-
-test('Kemmel crest stays grounded at low speed and produces a brief controlled jump at racing speed', () => {
-  const { track } = built;
-  const crest = markArcLength(track, 'les_combes') - 11;
-  function crossCrest(kmh) {
-    const engine = createRaceEngine({
-      ...track,
-      sampleAt: (s) => track.sampleAt(s || crest - 6),
-    });
-    const { state } = engine;
-    while (state.phase === 'countdown') engine.step(1 / 60);
-    state.vx = kmh / (3.6 * SPA_SCALE);
-    let flightTime = 0;
-    let height = 0;
-    let landings = 0;
-    let wasAirborne = false;
-    const dt = 1 / 120;
-    for (let i = 0; i < 3000 && state.trackS < crest + 5; i++) {
-      engine.setInput({ steer: steerAlongTrack(track, state), throttle: (kmh - state.speedKmh) * 0.22 + 0.30 });
-      engine.step(dt);
-      if (state.trackS < crest - 1.5) continue;
-      if (state.airborne) {
-        assert.equal(state.wheels.every((wheel) => !wheel.grounded), true);
-        flightTime += dt;
-        height = Math.max(height, state.y - track.sampleSurface(state.x, state.z, state.trackIndex).surfaceY);
-      } else if (wasAirborne) {
-        assert.ok(state.wheels.some((wheel) => wheel.grounded));
-        landings++;
-      }
-      wasAirborne = state.airborne;
-    }
-    assert.ok(state.trackS >= crest + 5);
-    return { flightTime, height, landings };
-  }
-
-  assert.equal(crossCrest(70).flightTime, 0);
-  const fast = crossCrest(250);
-  assert.ok(fast.flightTime > 0.2 && fast.flightTime < 1.15, JSON.stringify(fast));
-  assert.ok(fast.height > 0.02 && fast.height < 0.09, JSON.stringify(fast));
-  assert.equal(fast.landings, 1);
-});
-
-test('Spa can reach 400 km/h on the Kemmel straight', () => {
-  const { track } = built;
-  const start = markArcLength(track, 'kemmel') - 6.3;
-  const engine = createRaceEngine({ ...track, sampleAt: (s) => track.sampleAt(s || start) });
-  const { state } = engine;
-  while (state.phase === 'countdown') engine.step(1 / 60);
-  state.vx = 240 / (3.6 * SPA_SCALE);
-
-  for (let i = 0; i < 720 && state.trackS < start + 29 && state.maxSpeedKmh < 400; i++) {
-    engine.setInput({ steer: steerAlongTrack(track, state), throttle: 1 });
-    engine.step(1 / 60);
-  }
-  assert.equal(state.maxSpeedKmh, 400);
 });

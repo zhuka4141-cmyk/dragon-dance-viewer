@@ -1,15 +1,11 @@
 import { clampDt, damp } from './motion.js';
-import { brakingSlip, createPedals, STOPPED_SPEED } from './drive-controls.js';
-import { createRoadContacts, SCALE } from './road-contact.js';
-
-export const STREET_MAX_SPEED_KMH = 78;
 
 const WHEELBASE = 0.145;
 const HALF_LEN = 0.105;
 const HALF_WIDTH = 0.04;
 const WHEEL_RADIUS = 0.0135;
 const SUBSTEP_SEC = 1 / 120;
-const GEAR_LIMITS_KMH = [0, 21, 32, 41, 50, 59, 66, 73, 80];
+const GEAR_LIMITS_KMH = [0, 40, 62, 84, 104, 122, 138, 150, 160];
 
 function pointInStreets(x, z, streets) {
   for (let i = 0; i < streets.length; i++) {
@@ -70,13 +66,11 @@ function computeStreetGearAndRpm(speedKmh, throttle, reversing) {
 export function createFreeDriveEngine({
   streets,
   spawn = { x: 0, z: 0, yaw: 0 },
-  maxSpeedKmh = STREET_MAX_SPEED_KMH,
-}, wheelLayout) {
-  const vmax = maxSpeedKmh / 3.6 / SCALE;
-  const vRevMax = 25 / 3.6 / SCALE;
+  maxSpeedKmh = 160,
+}) {
+  const vmax = maxSpeedKmh / 3.6 / 24;
+  const vRevMax = 25 / 3.6 / 24;
   const input = { steer: 0, throttle: 0, brake: 0 };
-  const pedals = createPedals();
-  const roadContacts = createRoadContacts(wheelLayout);
 
   const state = {
     phase: 'driving',
@@ -86,17 +80,15 @@ export function createFreeDriveEngine({
     yaw: spawn.yaw,
     pitch: 0,
     roll: 0,
-    wheels: roadContacts.wheels,
+    heave: 0,
     vx: 0,
     speedMps: 0,
     speedKmh: 0,
-    throttle: 0,
     maxSpeedKmh: 0,
     steerAngle: 0,
     frontSteerRad: 0,
     wheelSpin: 0,
     slipIntensity: 0,
-    brakeSlip: 0,
     gear: 0,
     rpm: 4200,
     surface: 'asphalt',
@@ -110,18 +102,20 @@ export function createFreeDriveEngine({
   function reset() {
     state.phase = 'driving';
     state.x = spawn.x;
+    state.y = 0;
     state.z = spawn.z;
     state.yaw = spawn.yaw;
+    state.pitch = 0;
+    state.roll = 0;
+    state.heave = 0;
     state.vx = 0;
     state.speedMps = 0;
     state.speedKmh = 0;
-    state.throttle = 0;
     state.maxSpeedKmh = 0;
     state.steerAngle = 0;
     state.frontSteerRad = 0;
     state.wheelSpin = 0;
     state.slipIntensity = 0;
-    state.brakeSlip = 0;
     state.gear = 0;
     state.rpm = 4200;
     state.surface = 'asphalt';
@@ -130,8 +124,6 @@ export function createFreeDriveEngine({
     state.elapsed = 0;
     state.bump = 0;
     state.streetName = pointInStreets(spawn.x, spawn.z, streets)?.name ?? streets[0]?.name ?? '';
-    pedals.reset();
-    roadContacts.updateWheelPositions(state);
   }
 
   reset();
@@ -153,38 +145,45 @@ export function createFreeDriveEngine({
 
     const prevGear = state.gear;
     let remaining = dt;
-    let latAcc = 0;
+    let totalLongAcc = 0;
+    let steps = 0;
 
     while (remaining > 1e-6) {
       const h = Math.min(remaining, SUBSTEP_SEC);
       remaining -= h;
+      steps++;
 
       // 1. 纵向加速、制动、滑行阻力与静止倒车
-      let v = state.vx;
-      const { throttle, brake, reverse } = pedals.step(input.throttle, input.brake, v, h);
-      state.throttle = throttle;
-      if (brake > 0.025) {
-        const deceleration = brake * 1.38 + 0.05 + 0.25 * Math.abs(v);
-        v = Math.sign(v) * Math.max(0, Math.abs(v) - deceleration * h);
-        if (Math.abs(v) < STOPPED_SPEED) v = 0;
-      } else if (reverse) {
-        const ratio = Math.min(1, Math.abs(v) / vRevMax);
-        v = Math.max(-vRevMax, v - input.brake * 0.32 * (1 - ratio) * h);
-      } else if (throttle > 0.025) {
-        const ratio = Math.min(1, Math.abs(v) / vmax);
-        const accel = v < 0 ? 1.15 : 0.67 * (1 - ratio * ratio);
-        v = Math.min(vmax, v + throttle * accel * h);
+      const v0 = state.vx;
+      let v = v0;
+      if (input.throttle > 0.04) {
+        if (v < -0.01) {
+          v = Math.min(0, v + 1.6 * h);
+        } else {
+          const ratio = Math.min(1, v / vmax);
+          const acc = input.throttle * 0.75 * (1 - ratio * ratio);
+          v = Math.min(vmax, v + acc * h);
+        }
+      } else if (input.brake > 0.04) {
+        if (v > 0.02) {
+          const drag = 0.05 + 0.25 * v;
+          v = Math.max(0, v - (input.brake * 1.6 + drag) * h);
+        } else {
+          const revRatio = Math.min(1, Math.abs(v) / vRevMax);
+          v = Math.max(-vRevMax, v - input.brake * 0.35 * (1 - revRatio) * h);
+        }
       } else if (Math.abs(v) > 1e-5) {
         const drag = (0.05 + 0.25 * Math.abs(v)) * h;
         v = Math.abs(v) <= drag ? 0 : v - Math.sign(v) * drag;
       } else {
         v = 0;
       }
+      totalLongAcc += (v - v0) / h;
 
       // 2. 速度敏感转向与转向后越界校验
-      state.steerAngle = damp(state.steerAngle, input.steer, input.steer ? 8 : 12, h);
+      state.steerAngle = damp(state.steerAngle, input.steer, 10, h);
       const speedRatio = Math.min(1, Math.abs(v) / vmax);
-      const maxWheel = 0.47 * (1 - 0.77 * Math.pow(speedRatio, 0.85));
+      const maxWheel = 0.5 * (1 - 0.75 * Math.pow(speedRatio, 0.8));
       const deltaRight = state.steerAngle * maxWheel;
       state.frontSteerRad = -deltaRight;
 
@@ -209,7 +208,7 @@ export function createFreeDriveEngine({
         v *= 0.85;
         state.bump = Math.max(state.bump, 0.4);
       } else {
-        v = 0;
+        v = -0.25 * v;
         state.bump = 1;
       }
 
@@ -217,22 +216,27 @@ export function createFreeDriveEngine({
         v = 0;
       }
       state.vx = v;
-      latAcc = -v * dyaw / h;
-      state.brakeSlip = brakingSlip(Math.min(brake, input.brake), v);
-      state.wheelSpin += (v * (1 - 0.7 * state.brakeSlip) / WHEEL_RADIUS) * h;
+      state.wheelSpin += (v / WHEEL_RADIUS) * h;
     }
 
-    roadContacts.updateWheelPositions(state);
     state.speedMps = Math.abs(state.vx);
-    state.speedKmh = Math.min(maxSpeedKmh, state.speedMps * 3.6 * SCALE);
+    state.speedKmh = Math.min(maxSpeedKmh, state.speedMps * 3.6 * 24);
     if (state.speedKmh > state.maxSpeedKmh) state.maxSpeedKmh = state.speedKmh;
 
+    const avgLongAcc = totalLongAcc / Math.max(1, steps);
+    const yawRate = -(state.vx / WHEELBASE) * Math.tan(-state.frontSteerRad);
+    const latAcc = state.vx * yawRate;
+    state.pitch = damp(state.pitch, Math.max(-0.045, Math.min(0.045, -avgLongAcc * 0.012)), 12, dt);
+    state.roll = damp(state.roll, Math.max(-0.06, Math.min(0.06, latAcc * 0.01)), 12, dt);
+    if (Math.abs(state.pitch) < 1e-4) state.pitch = 0;
+    if (Math.abs(state.roll) < 1e-4) state.roll = 0;
     if (state.vx === 0 && input.throttle < 0.03 && input.brake < 0.03) {
       state.bump = 0;
+      state.heave = 0;
     }
-    state.slipIntensity = Math.min(1, Math.max(state.brakeSlip, (Math.abs(latAcc) - 1.8) * 0.28));
+    state.slipIntensity = Math.min(1, Math.max(0, (Math.abs(latAcc) - 1.8) * 0.28));
 
-    const { gear, rpm } = computeStreetGearAndRpm(state.speedKmh, state.throttle, state.vx < -0.005);
+    const { gear, rpm } = computeStreetGearAndRpm(state.speedKmh, input.throttle, state.vx < -0.005);
     if (gear > prevGear && prevGear > 0) state.shiftFlash = 1;
     if (gear < prevGear && gear > 0) state.downshiftBlip = 1;
     state.gear = gear;
