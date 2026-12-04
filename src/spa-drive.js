@@ -532,16 +532,63 @@ export function createRaceEngine(track) {
     state.lateral = proj.lateral;
 
     if (Math.abs(state.lateral) > CORRIDOR_HALF_WIDTH) {
-      const clampedLat = Math.sign(state.lateral) * CORRIDOR_HALF_WIDTH;
-      state.x = proj.x + proj.rx * clampedLat;
-      state.z = proj.z + proj.rz * clampedLat;
-      state.lateral = clampedLat;
-      state.vx *= 0.82;
-      state.vy *= -0.25;
-      const trackYaw = Math.atan2(proj.tx, proj.tz);
-      const diff = normalizeAngle(trackYaw - state.yaw);
-      state.yaw = normalizeAngle(state.yaw + diff * Math.min(1, dt * 9));
-      state.yawRate *= 0.4;
+      const wallSign = Math.sign(state.lateral);
+      // 推离护栏表面 2.5 cm 安全余量，彻底打破贴墙每帧重复触发粘滞
+      const safeLat = wallSign * (CORRIDOR_HALF_WIDTH - 0.025);
+      state.x = proj.x + proj.rx * safeLat;
+      state.z = proj.z + proj.rz * safeLat;
+      state.lateral = safeLat;
+
+      const tHoriz = Math.hypot(proj.tx, proj.tz) || 1;
+      const htx = proj.tx / tHoriz;
+      const htz = proj.tz / tHoriz;
+      const nx = wallSign * proj.rx;
+      const nz = wallSign * proj.rz;
+
+      const sinY = Math.sin(state.yaw);
+      const cosY = Math.cos(state.yaw);
+      const wvx = sinY * state.vx - cosY * state.vy;
+      const wvz = cosY * state.vx + sinY * state.vy;
+
+      const vTan = wvx * htx + wvz * htz;
+      const vOut = wvx * nx + wvz * nz;
+      const speed = Math.hypot(wvx, wvz);
+
+      // 与帧率无关的切向刮擦阻尼 + 柔和向内弹性回弹，避免撞墙速度瞬间归零卡死
+      let newVTan = vTan;
+      let newVOut = vOut;
+      let impact = 0;
+      if (vOut > 0) {
+        impact = speed > 1e-4 ? Math.min(1, vOut / speed) : 1;
+        const scrapeKeep = Math.exp(-(1.2 + impact * 3.2) * dt);
+        newVTan = vTan * scrapeKeep;
+        newVOut = -Math.max(0.18, vOut * 0.35);
+      } else {
+        newVOut = Math.min(vOut, -0.1);
+      }
+
+      // 仅当车头指向墙外时顺护栏弹性偏转至略朝赛道内侧的切线方向，绝不阻碍玩家主动向内转向
+      const noseOut = sinY * nx + cosY * nz;
+      const headingAlong = sinY * htx + cosY * htz;
+      if (noseOut > 0.02 && state.vx >= -0.02) {
+        const trackYaw = Math.atan2(htx, htz);
+        const guideYaw =
+          headingAlong >= -0.25
+            ? normalizeAngle(trackYaw + wallSign * 0.14)
+            : normalizeAngle(trackYaw + Math.PI - wallSign * 0.14);
+        const diff = normalizeAngle(guideYaw - state.yaw);
+        const alignRate = Math.min(1, dt * 14 + (vOut > 0.05 ? impact * 0.42 : 0));
+        state.yaw = normalizeAngle(state.yaw + diff * alignRate);
+        // 仅削弱继续往墙外拐的角速度，保留向赛道内侧脱困的角速度
+        if (state.yawRate * wallSign < 0) state.yawRate *= 0.2;
+      }
+
+      const newWvx = htx * newVTan + nx * newVOut;
+      const newWvz = htz * newVTan + nz * newVOut;
+      const nSin = Math.sin(state.yaw);
+      const nCos = Math.cos(state.yaw);
+      state.vx = newWvx * nSin + newWvz * nCos;
+      state.vy = -newWvx * nCos + newWvz * nSin;
     }
 
     state.y = damp(state.y, proj.y, 26, dt);

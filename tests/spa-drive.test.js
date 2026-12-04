@@ -168,3 +168,44 @@ test('attachRoadProfile bakes banked surface heights for O(1) zero-raycast queri
   assert.ok(Math.abs(sCenter.surfaceY - 0.02) < 0.006, `centerY=${sCenter.surfaceY}`);
   assert.ok(sRight.surfaceY > sCenter.surfaceY + 0.012, `banked right ${sRight.surfaceY} > center ${sCenter.surfaceY}`);
 });
+
+test('wall collision slides smoothly and allows steering or reversing off the barrier without sticking', () => {
+  const track = makeOvalTrack(10, 240);
+  const engine = createRaceEngine(track);
+  engine.reset();
+  for (let i = 0; i < 100 && engine.state.phase === 'countdown'; i++) engine.step(0.05);
+
+  // 1) 直冲弯道外墙不打方向：应顺着护栏平滑滑行推进，不会卡死原地
+  engine.setInput({ throttle: 1, brake: 0, steer: 0 });
+  for (let i = 0; i < 180; i++) engine.step(1 / 60);
+  const sAfterImpact = engine.state.trackS;
+  for (let i = 0; i < 90; i++) engine.step(1 / 60);
+  const progressed = (engine.state.trackS - sAfterImpact + track.totalLength) % track.totalLength;
+  assert.ok(progressed > 0.35, `car stuck along outer wall: progressed=${progressed.toFixed(3)}m`);
+  assert.ok(engine.state.speedKmh > 18, `speed collapsed on wall: ${engine.state.speedKmh.toFixed(1)} km/h`);
+
+  // 2) 90° 车头垂直顶向右墙：踩油门并向左打方向，1.5s 内应自动摆正并驶离护栏
+  engine.reset();
+  for (let i = 0; i < 100 && engine.state.phase === 'countdown'; i++) engine.step(0.05);
+  const pStart = track.sampleAt(2.0);
+  engine.state.x = pStart.x + pStart.rx * 0.55;
+  engine.state.z = pStart.z + pStart.rz * 0.55;
+  engine.state.yaw = Math.atan2(pStart.rx, pStart.rz);
+  engine.state.vx = 0.4;
+  engine.setInput({ throttle: 1, brake: 0, steer: -1 });
+  for (let i = 0; i < 90; i++) engine.step(1 / 60);
+  assert.ok(engine.state.lateral < 0.52, `car failed to steer off wall: lateral=${engine.state.lateral.toFixed(3)}`);
+  assert.ok(engine.state.speedKmh > 18, `car stuck after nose-in collision: ${engine.state.speedKmh.toFixed(1)} km/h`);
+
+  // 3) 贴墙静止时踩刹车倒车：应顺利倒离护栏
+  engine.reset();
+  for (let i = 0; i < 100 && engine.state.phase === 'countdown'; i++) engine.step(0.05);
+  engine.state.x = pStart.x + pStart.rx * 0.55;
+  engine.state.z = pStart.z + pStart.rz * 0.55;
+  engine.state.yaw = Math.atan2(pStart.rx, pStart.rz);
+  engine.state.vx = 0;
+  engine.setInput({ throttle: 0, brake: 1, steer: 0 });
+  for (let i = 0; i < 60; i++) engine.step(1 / 60);
+  assert.ok(engine.state.lateral < 0.45, `car failed to reverse off wall: lateral=${engine.state.lateral.toFixed(3)}`);
+  assert.ok(engine.state.vx < -0.1, `expected reverse velocity, got vx=${engine.state.vx.toFixed(3)}`);
+});
