@@ -3,11 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ASPHALT_HALF_WIDTH, buildSpaTrack } from '../spa-drive.js';
 import { getLampGlowTexture } from '../spa-enhance.js';
 
-const COLOR_MEADOW = new THREE.Color(0x6f8a4a);
-const COLOR_FOREST_FLOOR = new THREE.Color(0x3f4f2c);
-const COLOR_MOWED_GRASS = new THREE.Color(0x7a9a50);
-const COLOR_ASPHALT = new THREE.Color(0x3a3d40);
-const COLOR_RACING_LINE = new THREE.Color(0x2b2e31);
+const COLOR_MEADOW = new THREE.Color(0x596f38);
+const COLOR_FOREST_FLOOR = new THREE.Color(0x343e29);
+const COLOR_MOWED_GRASS = new THREE.Color(0x718348);
+const COLOR_ASPHALT = new THREE.Color(0x434343);
+const COLOR_RACING_LINE = new THREE.Color(0x303033);
 const COLOR_WHITE_LINE = new THREE.Color(0xeeebe0);
 const COLOR_KERB_RED = new THREE.Color(0xc8102e);
 const COLOR_KERB_WHITE = new THREE.Color(0xf4f4f0);
@@ -586,13 +586,16 @@ function buildTerrain(group, data, curveData, pitRange) {
   terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
   terrainGeo.computeVertexNormals();
 
-  const grassTex = createNoiseTexture(256, 226, 24, 1.35, 101);
+  const grassTex = createNoiseTexture(256, 223, 32, 1.35, 101);
+  const grassRelief = createNoiseTexture(256, 165, 52, 3.8, 102);
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.95,
     metalness: 0.0,
     envMapIntensity: 0.55,
     map: grassTex,
+    bumpMap: grassRelief,
+    bumpScale: 0.00045,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: 2,
@@ -711,18 +714,24 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     [0.285, -0.016, 0.72],
   ];
   const tmpCol = new THREE.Color();
+  const roadDirt = new THREE.Color(0x675f51);
   appendStrip(roadBuf, curveData, 0, totalLength, 0.1, (sp) => {
     const wearOffset = clamp(sp.kappa * 0.25, 0, 0.14) * sp.inside;
+    const repair = smoothstep(0.20, 0.27, valueNoise2D(sp.x * 0.32, sp.z * 0.32));
     return across.map(([lat, yOff, shade]) => {
-      const distLine = (lat - wearOffset) / 0.11;
-      const dark = Math.exp(-distLine * distLine) * 0.75;
-      const noise = (valueNoise2D(sp.x * 2.7, sp.z * 2.7) - 0.5) * 0.08;
-      tmpCol.copy(COLOR_ASPHALT).lerp(COLOR_RACING_LINE, dark).multiplyScalar(shade + noise);
+      const line = (lat - wearOffset) / 0.105;
+      const dark = Math.exp(-line * line) * (0.43 + Math.min(0.35, sp.kappa * 1.6));
+      const noise = (valueNoise2D(sp.x * 2.7, sp.z * 2.7) - 0.5) * 0.12;
+      const dirt = smoothstep(0.19, 0.265, Math.abs(lat)) * 0.22;
+      tmpCol.copy(COLOR_ASPHALT).lerp(COLOR_RACING_LINE, dark).lerp(roadDirt, dirt)
+        .multiplyScalar((shade + noise) * (0.86 + repair * 0.14));
       return [lat, yOff, tmpCol.clone()];
     });
   });
 
-  const asphaltTex = createNoiseTexture(256, 210, 32, 3.2, 202);
+  const asphaltTex = createNoiseTexture(384, 218, 44, 1.9, 202);
+  const asphaltRelief = createNoiseTexture(256, 156, 50, 5.0, 206);
+  const paintWear = createNoiseTexture(128, 231, 38, 3.7, 205);
   makeMesh(
     group,
     'Spa asphalt ribbon',
@@ -730,11 +739,11 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.88,
-      metalness: 0.03,
-      envMapIntensity: 0.75,
+      metalness: 0,
+      envMapIntensity: 0.37,
       map: asphaltTex,
-      bumpMap: asphaltTex,
-      bumpScale: 0.0008,
+      bumpMap: asphaltRelief,
+      bumpScale: 0.00036,
       side: THREE.DoubleSide,
     }),
     { receiveShadow: true },
@@ -754,6 +763,7 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
   const paintMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.74,
+    map: paintWear,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -821,8 +831,9 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     for (let k = 0; k < blocks; k++) {
       const a = s0 + ((s1 - s0) * k) / blocks;
       const b = s0 + ((s1 - s0) * (k + 1)) / blocks;
-      const col = k % 2 === 0 ? COLOR_KERB_RED : COLOR_KERB_WHITE;
-      const colEdge = col.clone().multiplyScalar(0.8);
+      const col = (k % 2 === 0 ? COLOR_KERB_RED : COLOR_KERB_WHITE).clone()
+        .multiplyScalar(0.84 + 0.18 * valueNoise2D(a * 17, side * 6));
+      const colEdge = col.clone().multiplyScalar(0.71);
       const prof =
         side > 0
           ? () => [
@@ -846,7 +857,10 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     kerbBuf,
     new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.65,
+      roughness: 0.79,
+      map: paintWear,
+      bumpMap: asphaltRelief,
+      bumpScale: 0.00032,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -1171,6 +1185,72 @@ function createInstanced(group, name, geometry, material, items, { castShadow = 
   return mesh;
 }
 
+function buildVerges(group, curveData, pitRange, queryTerrainHeight) {
+  const plants = createBuffers();
+  const random = createRng(68021);
+  const shades = [0x43532d, 0x65743c, 0x78894c, 0x8b894d].map((color) => new THREE.Color(color));
+  const roots = shades.map((shade) => shade.clone().multiplyScalar(0.51));
+  for (let s = 0.22; s < curveData.totalLength; s += 0.18 + random() * 0.26) {
+    const sp = curveData.sampleAtS(s);
+    const signedS = sp.s > curveData.totalLength / 2 ? sp.s - curveData.totalLength : sp.s;
+    for (const side of [-1, 1]) {
+      if (side === 1 && signedS >= pitRange.pitS0 - 1.2 && signedS <= pitRange.pitS1 + 1.2) continue;
+      const distance = side * (0.64 + random() ** 2 * 0.47);
+      const x = sp.x + sp.rx * distance;
+      const z = sp.z + sp.rz * distance;
+      const groundY = queryTerrainHeight(x, z) - 0.002;
+      const tint = Math.floor(random() * shades.length);
+      for (let blade = 0; blade < 5; blade++) {
+        const angle = random() * Math.PI * 2;
+        const dx = Math.cos(angle);
+        const dz = Math.sin(angle);
+        const width = 0.0014 + random() * 0.0020;
+        const height = 0.011 + random() ** 2 * 0.029;
+        const lean = height * (0.19 + random() * 0.42);
+        const ox = x + (random() - 0.5) * 0.04;
+        const oz = z + (random() - 0.5) * 0.04;
+        const i = pushVertex(plants, ox - dz * width, groundY, oz + dx * width, roots[tint]);
+        pushVertex(plants, ox + dz * width, groundY, oz - dx * width, roots[tint]);
+        pushVertex(plants, ox + dx * lean, groundY + height, oz + dz * lean, shades[tint]);
+        plants.indices.push(i, i + 1, i + 2);
+      }
+    }
+  }
+  makeMesh(group, 'Ardennes grass and fescue verges', plants, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 1, side: THREE.DoubleSide,
+  }));
+}
+
+function buildDistantRidges(group) {
+  const layers = [
+    { radius: 96, low: 3.9, relief: 6.8, color: 0x869aaa, seed: 12.1 },
+    { radius: 68, low: 2.2, relief: 4.0, color: 0x667f82, seed: 28.4 },
+  ];
+  for (const { radius, low, relief, color, seed } of layers) {
+    const ridge = createBuffers();
+    const shade = new THREE.Color(color);
+    const base = shade.clone().multiplyScalar(0.67);
+    const resolution = 160;
+    for (let i = 0; i <= resolution; i++) {
+      const phase = i / resolution * Math.PI * 2;
+      const dx = Math.cos(phase);
+      const dz = Math.sin(phase);
+      const r = radius + 4 * Math.sin(phase * 3 + seed);
+      const x = 8.8 + dx * r;
+      const z = -30 + dz * r;
+      const silhouette = fbm2D(dx * 3.1 + seed, dz * 3.1 + seed, 4);
+      const height = low + (silhouette - 0.30) * relief;
+      const top = shade.clone().multiplyScalar(0.94 + silhouette * 0.17);
+      const v = pushVertex(ridge, x, -10, z, base);
+      pushVertex(ridge, x, height, z, top);
+      if (i > 0) ridge.indices.push(v - 2, v, v - 1, v - 1, v, v + 1);
+    }
+    makeMesh(group, 'Distant Ardennes ridge', ridge, new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.DoubleSide, fog: false,
+    }), { receiveShadow: false });
+  }
+}
+
 /** 2.4 构建全圈金属护栏、弯外侧防撞块、防护网与发车龙门架 */
 function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTerrainHeight) {
   const { totalLength } = curveData;
@@ -1179,6 +1259,7 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
   // 1) 双层波形金属护栏（横向 ±0.60），主直道右侧在维修区出入段断开并改走维修区外侧 0.92
   const railBuf = createBuffers();
   const postItems = [];
+  const reflectors = [];
   const steelLight = new THREE.Color(0xc2c9c7);
   const steelMid = new THREE.Color(0x8c9696);
   const steelDark = new THREE.Color(0x5a6365);
@@ -1192,9 +1273,11 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
       [0.024, 0.034],
     ]) {
       appendStrip(railBuf, curveData, sStart, sEnd, 0.14, () => [
-        [lat, y0, steelDark],
-        [lat - dir * 0.005, (y0 + y1) * 0.5, steelLight],
-        [lat, y1, steelMid],
+        [lat + dir * 0.002, y0, steelDark],
+        [lat - dir * 0.004, y0 + 0.002, steelLight],
+        [lat - dir * 0.001, (y0 + y1) * 0.5, steelDark],
+        [lat - dir * 0.004, y1 - 0.002, steelLight],
+        [lat + dir * 0.002, y1, steelMid],
       ]);
     }
     const postCount = Math.max(2, Math.floor((sEnd - sStart) / 0.17));
@@ -1215,6 +1298,12 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
         sy: h,
         sz: 0.012,
       });
+      if (i % 8 === 2) {
+        reflectors.push({
+          x: wx - sp.rx * dir * 0.013, y: topY - 0.004, z: wz - sp.rz * dir * 0.013,
+          ry: Math.atan2(sp.tx, sp.tz), sx: 0.004, sy: 0.006, sz: 0.012,
+        });
+      }
     }
   }
 
@@ -1249,6 +1338,9 @@ function buildFurniture(group, curveData, markS, pitRange, outerCorners, queryTe
     postItems,
     { castShadow: true },
   );
+  createInstanced(group, 'Armco amber reflectors', new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xdba239, roughness: 0.34, emissive: 0x4d2d07 }),
+    reflectors);
 
   // 2) 弯道外侧防撞块（横向 0.57，红/白/蓝交替）
   const barrierItems = [];
@@ -1559,7 +1651,8 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
   );
 
   // 4) 维修区大楼（占直道中段 70%，分 12 个贴坡车库模块建置，彻底防止纵坡导致的一端悬空或掩埋）
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.65 });
+  const concrete = createNoiseTexture(256, 221, 24, 2.5, 779);
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xc3c7c5, roughness: 0.86, map: concrete, bumpMap: concrete, bumpScale: 0.001 });
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x1b2026, roughness: 0.72, metalness: 0.2 });
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0x264458,
@@ -1577,6 +1670,9 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
   const bayGlassItems = [];
   const bayRoofItems = [];
   const bayTrimItems = [];
+  const windowMullions = [];
+  const shutterRibs = [];
+  const bayLights = [];
 
   for (let b = 0; b < bayCount; b++) {
     const sMid = bldgS0 + bayLen * (b + 0.5);
@@ -1606,6 +1702,19 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
       sy: 0.11,
       sz: bayLen * 0.94,
     });
+    const panes = Math.max(3, Math.round(bayLen / 0.23));
+    for (let i = 0; i <= panes; i++) {
+      const offset = (i / panes - 0.5) * bayLen * 0.94;
+      windowMullions.push({
+        x: cx - sp.rx * 0.197 + Math.sin(yaw) * offset, y: baseY + 0.28,
+        z: cz - sp.rz * 0.197 + Math.cos(yaw) * offset, ry: yaw,
+        sx: 0.009, sy: 0.115, sz: 0.008,
+      });
+    }
+    windowMullions.push({
+      x: cx - sp.rx * 0.198, y: baseY + 0.264, z: cz - sp.rz * 0.198,
+      ry: yaw, sx: 0.009, sy: 0.005, sz: bayLen * 0.94,
+    });
     // 顶部大挑檐与红色赛道饰条
     bayRoofItems.push({
       x: cx - sp.rx * 0.03,
@@ -1631,14 +1740,26 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
     for (let d = 0; d < doorsInBay; d++) {
       const sd = bldgS0 + bayLen * b + (bayLen * (d + 0.5)) / doorsInBay;
       const spd = curveData.sampleAtS(sd);
+      const doorYaw = Math.atan2(spd.tx, spd.tz);
+      const doorWidth = (bayLen / doorsInBay) * 0.78;
       bayDoorItems.push({
         x: spd.x + spd.rx * 0.918,
         y: spd.y - 0.012 + 0.075,
         z: spd.z + spd.rz * 0.918,
-        ry: Math.atan2(spd.tx, spd.tz),
+        ry: doorYaw,
         sx: 0.016,
         sy: 0.145,
-        sz: (bayLen / doorsInBay) * 0.78,
+        sz: doorWidth,
+      });
+      for (let rib = 0; rib < 8; rib++) {
+        shutterRibs.push({
+          x: spd.x + spd.rx * 0.909, y: spd.y + 0.004 + 0.016 * rib, z: spd.z + spd.rz * 0.909,
+          ry: doorYaw, sx: 0.004, sy: 0.0024, sz: doorWidth * 0.96,
+        });
+      }
+      bayLights.push({
+        x: spd.x + spd.rx * 0.915, y: spd.y + 0.158, z: spd.z + spd.rz * 0.915,
+        ry: doorYaw, sx: 0.009, sy: 0.012, sz: 0.049,
       });
     }
   }
@@ -1662,6 +1783,12 @@ function buildBuildings(group, curveData, markS, pitRange, queryTerrainHeight) {
   createInstanced(group, 'Pit glazing bands', boxGeo, glassMat, bayGlassItems, { castShadow: false });
   createInstanced(group, 'Pit roofs', boxGeo, roofMat, bayRoofItems, { castShadow: true });
   createInstanced(group, 'Pit fascia trims', boxGeo, trimMat, bayTrimItems, { castShadow: false });
+  createInstanced(group, 'Pit suite aluminium window frames', boxGeo,
+    new THREE.MeshStandardMaterial({ color: 0x718183, roughness: 0.45, metalness: 0.38 }), windowMullions);
+  createInstanced(group, 'Pit shutter slats', boxGeo,
+    new THREE.MeshStandardMaterial({ color: 0x3e474b, roughness: 0.57, metalness: 0.36 }), shutterRibs);
+  createInstanced(group, 'Garage light housings', boxGeo,
+    new THREE.MeshStandardMaterial({ color: 0xe5d8bf, emissive: 0x6d592f, emissiveIntensity: 0.35 }), bayLights);
 
   // 围场停放车队房车/卡车方块
   const truckItems = [];
@@ -1894,6 +2021,15 @@ function createTreeGeometries() {
   for (const [rad, ht, baseY] of spruceLayers) {
     const cone = new THREE.ConeGeometry(rad, ht, 7, 1, false);
     cone.translate(0, baseY + ht * 0.5, 0);
+    const positions = cone.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i);
+      const y = positions.getY(i);
+      const z = positions.getZ(i);
+      const theta = Math.atan2(z, x);
+      const spread = 1 + 0.22 * Math.cos(theta * 3 + baseY * 12);
+      positions.setXYZ(i, x * spread + baseY * 0.045, y + Math.hypot(x, z) * Math.sin(theta * 2 + baseY * 9) * 0.14, z * spread);
+    }
     spruceParts.push(preparePart(cone, spruceDark, spruceLight, 0.2, 1.08));
   }
   const spruceGeo = mergeGeometries(spruceParts, false);
@@ -1930,6 +2066,8 @@ function buildForest(group, data, curveData, exclusions, queryTerrainHeight) {
   const rng = createRng(20261203);
   const spruces = [];
   const broadleafs = [];
+  const edgeSpruces = [];
+  const edgeBroadleafs = [];
   const step = 0.38;
   const padRect = 0.25;
 
@@ -1976,11 +2114,13 @@ function buildForest(group, data, curveData, exclusions, queryTerrainHeight) {
       if (isSpruce) {
         const h = 0.9 + rng() * 0.6;
         const w = h * (0.85 + rng() * 0.3);
-        spruces.push({ x: wx, y, z: wz, ry: yaw, sx: w, sy: h, sz: w, color: tint });
+        const batch = nr.dist < 3.4 ? edgeSpruces : spruces;
+        batch.push({ x: wx, y, z: wz, ry: yaw, sx: w, sy: h, sz: w, color: tint });
       } else {
         const h = 0.6 + rng() * 0.4;
         const w = h * (0.9 + rng() * 0.32);
-        broadleafs.push({ x: wx, y, z: wz, ry: yaw, sx: w, sy: h, sz: w, color: tint });
+        const batch = nr.dist < 3.4 ? edgeBroadleafs : broadleafs;
+        batch.push({ x: wx, y, z: wz, ry: yaw, sx: w, sy: h, sz: w, color: tint });
       }
     }
   }
@@ -2001,8 +2141,10 @@ function buildForest(group, data, curveData, exclusions, queryTerrainHeight) {
     castShadow: false,
     receiveShadow: false,
   });
+  createInstanced(group, 'Ardennes spruce forest edge', spruceGeo, treeMat, edgeSpruces, { castShadow: true });
+  createInstanced(group, 'Ardennes broadleaf woodland edge', broadGeo, treeMat, edgeBroadleafs, { castShadow: true });
 
-  return spruces.length + broadleafs.length;
+  return spruces.length + broadleafs.length + edgeSpruces.length + edgeBroadleafs.length;
 }
 
 /** 判定起点 s=0 所在的直道区间（|κ| < 0.15），并内缩 0.6 m 得维修区范围 */
@@ -2027,8 +2169,10 @@ export function createSpaCircuit(data) {
 
   const curveData = buildCurveData(data);
   const pitRange = computePitRange(curveData);
+  buildDistantRidges(group);
   const { queryTerrainHeight } = buildTerrain(group, data, curveData, pitRange);
   const { kerbRuns, outerCorners } = buildRoadSystem(group, curveData, curveData.markS, pitRange);
+  buildVerges(group, curveData, pitRange, queryTerrainHeight);
   const startGantry = buildFurniture(group, curveData, curveData.markS, pitRange, outerCorners, queryTerrainHeight);
   const { exclusions, footprints } = buildBuildings(group, curveData, curveData.markS, pitRange, queryTerrainHeight);
   const treeCount = buildForest(group, data, curveData, exclusions, queryTerrainHeight);

@@ -11,7 +11,7 @@ import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
 import { createFreeDriveEngine } from './free-drive.js';
 import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
-import { createSkyDome } from './spa-enhance.js';
+import { createOutdoorEnvironment, createSkyDome } from './spa-enhance.js';
 
 const DRAGON_ESTIMATED_BYTES = 18_350_000;
 
@@ -136,6 +136,8 @@ export async function createViewer(container, parts, events) {
   }
 
   const carRig = new THREE.Group();
+  const indoorEnvironment = scene.environment;
+  let outdoorEnvironment;
   carRig.name = 'DragonDance Car Rig';
   carRig.add(model);
   scene.add(carRig);
@@ -419,6 +421,27 @@ export async function createViewer(container, parts, events) {
     fogState.targetNear = cfg.fog[0];
     fogState.targetFar = cfg.fog[1];
     fogState.targetClouds = cfg.clouds ?? 0.35;
+    skyDome.uniforms.landscape.value = cfg.landscapeSky ? 1 : 0;
+    if (cfg.landscapeSky) outdoorEnvironment ??= createOutdoorEnvironment(cfg);
+    scene.environment = cfg.landscapeSky ? outdoorEnvironment : indoorEnvironment;
+    scene.environmentIntensity = cfg.landscapeSky ? 0.78 : 1;
+    key.intensity = cfg.sunlightStrength ?? 2.05;
+    hemi.intensity = cfg.ambientStrength ?? 0.72;
+    rim.intensity = cfg.rimStrength ?? 0.62;
+    renderer.toneMappingExposure = cfg.exposure ?? 1.06;
+    const shadowDistance = cfg.shadowDistance ?? 0.55;
+    const shadowSize = cfg.shadowDistance && !window.matchMedia('(any-pointer: coarse)').matches ? 1536 : 1024;
+    if (key.shadow.mapSize.x !== shadowSize) {
+      key.shadow.map?.dispose();
+      key.shadow.map = null;
+      key.shadow.mapSize.set(shadowSize, shadowSize);
+    }
+    Object.assign(key.shadow.camera, {
+      left: -shadowDistance, right: shadowDistance,
+      bottom: -shadowDistance, top: shadowDistance,
+    });
+    key.shadow.camera.updateProjectionMatrix();
+    key.shadow.normalBias = cfg.shadowDistance ? 0.002 : 0.0006;
 
     if (immediate) {
       skyColor.copy(targetSkyColor);
@@ -835,9 +858,12 @@ export async function createViewer(container, parts, events) {
     // 静止时不重复刷新阴影贴图；高速行驶时隔帧轻刷以保持满帧丝滑
     if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
       driveShadowPrimed = true;
-      key.target.position.set(st.x, carY, st.z);
+      // Keep the preview and several metres of road under the moving shadow camera.
+      const shadowX = st.x + sinY * 1.4;
+      const shadowZ = st.z + cosY * 1.4;
+      key.target.position.set(shadowX, carY, shadowZ);
       key.target.updateMatrixWorld();
-      key.position.set(st.x + targetLightPos.x, carY + targetLightPos.y, st.z + targetLightPos.z);
+      key.position.set(shadowX + targetLightPos.x, carY + targetLightPos.y, shadowZ + targetLightPos.z);
       renderer.shadowMap.needsUpdate = true;
     }
 

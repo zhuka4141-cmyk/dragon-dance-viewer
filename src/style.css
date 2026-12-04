@@ -1294,7 +1294,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
     bottom: max(8px, env(safe-area-inset-bottom));
     padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
   }
-  .steering-wheel { width: clamp(65px, 22vh, 86px); height: auto; aspect-ratio: 1; }
+  .steering-wheel { width: clamp(88px, 28vh, 112px); height: auto; aspect-ratio: 1; }
   .wheel-gear { font-size: 14px; }
   .wheel-hint, .pedal-btn span { display: none; }
   .pedal-cluster { gap: 8px; }
@@ -1304,6 +1304,10 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .pedal-gas { height: clamp(54px, 18vh, 76px); }
   .drive-finish { grid-template-rows: minmax(0, 1fr); }
   .finish-card { max-height: 100%; overflow-y: auto; }
+}
+
+@media (any-pointer: coarse) and (orientation: portrait) and (max-width: 720px) {
+  .steering-wheel { width: clamp(132px, 37vw, 160px); height: auto; aspect-ratio: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -437,6 +437,7 @@ const driveInput = {
   wheelPointerId: null,
   wheelStartX: 0,
   wheelStartAngle: 0,
+  touchWheelRange: 0,
   wheelSteer: 0,
   gasPointerId: null,
   brakePointerId: null,
@@ -454,12 +455,27 @@ function syncDriveControls() {
   viewer.setDriveInput({ steer, throttle, brake });
 }
 
+function steerFromTouch(x) {
+  const travel = x - driveInput.wheelStartX;
+  const amount = Math.min(1, Math.max(0, (Math.abs(travel) - 3) / (driveInput.touchWheelRange - 3)));
+  driveInput.wheelSteer = Math.sign(travel) * amount ** 1.22;
+  syncDriveControls();
+}
+
 // 交互式 F1 蝴蝶方向盘（同时支持手指左右滑与绕盘心旋拧，极度跟手）
 wheelPad.addEventListener('pointerdown', (event) => {
   if (driveInput.wheelActive) return;
   driveInput.wheelActive = true;
   driveInput.wheelPointerId = event.pointerId;
   wheelPad.setPointerCapture(event.pointerId);
+  if (event.pointerType === 'touch') {
+    const rect = wheelPad.getBoundingClientRect();
+    const offset = event.clientX - (rect.left + rect.width / 2);
+    driveInput.wheelStartX = event.clientX - offset * 0.56;
+    driveInput.touchWheelRange = Math.min(78, Math.max(52, rect.width * 0.50));
+    steerFromTouch(event.clientX);
+    return;
+  }
   const rect = steeringWheelEl.getBoundingClientRect();
   driveInput.wheelStartX = event.clientX;
   driveInput.wheelStartAngle = Math.atan2(
@@ -475,6 +491,10 @@ wheelPad.addEventListener('pointerdown', (event) => {
 });
 wheelPad.addEventListener('pointermove', (event) => {
   if (!driveInput.wheelActive || event.pointerId !== driveInput.wheelPointerId) return;
+  if (event.pointerType === 'touch') {
+    steerFromTouch(event.clientX);
+    return;
+  }
   const rect = steeringWheelEl.getBoundingClientRect();
   const cx = rect.left + rect.width * 0.5;
   const cy = rect.top + rect.height * 0.5;
@@ -501,6 +521,7 @@ function releaseWheel(event) {
 }
 wheelPad.addEventListener('pointerup', releaseWheel);
 wheelPad.addEventListener('pointercancel', releaseWheel);
+wheelPad.addEventListener('lostpointercapture', releaseWheel);
 
 // 独立多点触控踏板
 function bindPedal(el, keyName, pointerKey) {
