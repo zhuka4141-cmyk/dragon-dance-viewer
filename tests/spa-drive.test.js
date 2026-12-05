@@ -30,6 +30,20 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
+test('normal low-speed turn angle is 50% larger and the boost tapers out at high speed', () => {
+  const track = makeOvalTrack();
+  for (const [speed, gain] of [[75, 1.995], [290, 1]]) {
+    const engine = createRaceEngine(track);
+    while (engine.state.phase === 'countdown') engine.step(0.05);
+    engine.state.vx = speed / (3.6 * SPA_SCALE);
+    engine.state.steerAngle = 0.5;
+    engine.setInput({ steer: 0.5 });
+    const { frontSteerRad } = engine.step(1 / 120);
+    const baseTurn = 0.5 * 0.45 * (1 - 0.8 * (speed / REF_HIGH_SPEED_KMH) ** 0.72);
+    assert.ok(Math.abs(frontSteerRad + baseTurn * gain) < 1e-9, `unexpected right turn at ${speed} km/h`);
+  }
+});
+
 test('race engine respects F1 countdown, has no hard top speed cap, and accelerates slower at higher speed', () => {
   const track = makeOvalTrack(46.44, 400); // ~291.8m 近似 1:24 斯帕长度
   const engine = createRaceEngine(track);

@@ -16,7 +16,7 @@ const GEAR_LIMITS_KMH = [0, 82, 132, 178, 222, 260, 294, 324, 360];
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
-const CORNER_STEER_BOOST = 0.33;
+const CORNER_STEER_BOOST = 0.995;
 
 function normalizeAngle(rad) {
   let a = rad;
