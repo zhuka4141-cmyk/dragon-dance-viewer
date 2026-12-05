@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { ASPHALT_HALF_WIDTH, createRaceEngine, SPA_SCALE } from '../src/spa-drive.js';
-import { createComputerRacer } from '../src/race-rival.js';
+import { createComputerRacer, stepAiDuel } from '../src/race-rival.js';
 import { createSpaCircuit } from '../src/worlds/spa-circuit.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -28,19 +28,21 @@ function intervalsOverlap(a0, a1, b0, b1, lapLen) {
   return false;
 }
 
-test('the computer starts alongside the player and completes a full Spa lap', () => {
+test('the computer starts alongside the player and completes a full Spa lap in about 1:45', () => {
   const computer = createComputerRacer(built.track);
   const start = built.track.sampleAt(0);
   assert.ok(Math.abs(Math.hypot(computer.state.x - start.x, computer.state.z - start.z) - 0.12) < 1e-6);
-  let maxOffset = 0;
+  const player = createRaceEngine(built.track);
+  let wentOfftrack = false;
   for (let frame = 0; frame < 60 * 180 && computer.state.phase !== 'finished'; frame++) {
-    const state = computer.step(1 / 60);
-    maxOffset = Math.max(maxOffset, Math.abs(state.lateral));
+    stepAiDuel(player, computer, 1 / 60);
+    wentOfftrack ||= computer.state.surface === 'offtrack';
   }
   assert.equal(computer.state.phase, 'finished');
   assert.equal(computer.state.sectorMask, 7);
   assert.ok(computer.state.maxSpeedKmh > 200);
-  assert.ok(maxOffset < 0.53, `computer hit the wall at ${maxOffset}`);
+  assert.ok(Math.abs(computer.state.lapTime - 105) < 2, `unexpected AI lap time: ${computer.state.lapTime}`);
+  assert.equal(wentOfftrack, false);
   computer.reset();
   assert.equal(computer.state.phase, 'countdown');
   assert.equal(computer.state.lapTime, 0);

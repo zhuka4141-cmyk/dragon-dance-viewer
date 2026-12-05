@@ -7,7 +7,7 @@ import { createCarPose } from './car-pose.js';
 import { loadSpaWorld, SPA_ESTIMATED_BYTES } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
 import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
-import { createComputerRacer, generateReferenceLap } from './race-rival.js';
+import { createComputerRacer, generateReferenceLap, stepAiDuel } from './race-rival.js';
 import { createGhostPlayback, createLapRecorder } from './ghost-lap.js';
 import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
@@ -675,7 +675,7 @@ export async function createViewer(container, parts, events) {
     let pose;
     let finishTime = null;
     if (computer) {
-      pose = computer.state.phase === 'finished' ? computer.state : computer.step(dt);
+      pose = computer.state;
       const surface = world.track.sampleSurface(pose.x, pose.z, pose.trackIndex);
       rivalRig.position.set(pose.x, surface.surfaceY + pose.heave + 0.002, pose.z);
       rivalRig.rotation.set(pose.pitch, pose.yaw, surface.bankRoll + pose.roll);
@@ -693,7 +693,7 @@ export async function createViewer(container, parts, events) {
 
   function stepSpaDrive(dt) {
     if (!spaEngine) return false;
-    const st = spaEngine.step(dt);
+    const st = computer ? stepAiDuel(spaEngine, computer, dt) : spaEngine.step(dt);
     const rival = stepRival(dt, st);
 
     // 同步点亮 3D 斯帕发车龙门架上的 5 组实体 F1 红灯！

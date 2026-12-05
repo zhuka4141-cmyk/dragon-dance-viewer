@@ -30,9 +30,9 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('normal low-speed turn angle gains another 50% and the boost tapers out at high speed', () => {
+test('normal low-speed turn curvature increases by 70% and the boost tapers out at high speed', () => {
   const track = makeOvalTrack();
-  for (const [speed, gain] of [[75, 1.995 * 1.5], [290, 1]]) {
+  for (const [speed, previousGain, curvatureGain] of [[75, 1.995 * 1.5, 1.7], [290, 1, 1]]) {
     const engine = createRaceEngine(track);
     while (engine.state.phase === 'countdown') engine.step(0.05);
     engine.state.vx = speed / (3.6 * SPA_SCALE);
@@ -40,7 +40,8 @@ test('normal low-speed turn angle gains another 50% and the boost tapers out at 
     engine.setInput({ steer: 0.5 });
     const { frontSteerRad } = engine.step(1 / 120);
     const baseTurn = 0.5 * 0.45 * (1 - 0.8 * (speed / REF_HIGH_SPEED_KMH) ** 0.72);
-    assert.ok(Math.abs(frontSteerRad + baseTurn * gain) < 1e-9, `unexpected right turn at ${speed} km/h`);
+    const previousCurvature = Math.tan(baseTurn * previousGain);
+    assert.ok(Math.abs(Math.tan(frontSteerRad) + previousCurvature * curvatureGain) < 1e-9, `unexpected right turn at ${speed} km/h`);
   }
 });
 
@@ -107,6 +108,31 @@ test('race engine respects F1 countdown, has no hard top speed cap, and accelera
     accBand1 > accBand2 && accBand2 > accBand3 && accBand3 > 0,
     `expected diminishing acceleration bands: ${accBand1.toFixed(1)} > ${accBand2.toFixed(1)} > ${accBand3.toFixed(1)}`,
   );
+});
+
+test('leaving the racing surface caps speed immediately and slows the car under full throttle', () => {
+  const points = Array.from({ length: 101 }, (_, i) => [0, 0, i * 0.5]);
+  const track = buildSpaTrack([...points, [10, 0, 50], [10, 0, 0]]);
+  track.attachKerbRuns([[3, 5, 1]]);
+  assert.equal(track.driveSurface(4, 0.28), 'kerb');
+  assert.equal(track.driveSurface(4, -0.28), 'offtrack');
+  assert.equal(track.driveSurface(6, 0.28), 'offtrack');
+
+  const engine = createRaceEngine(track);
+  const { state } = engine;
+  const speedScale = 3.6 * SPA_SCALE;
+  Object.assign(state, { phase: 'racing', x: -0.25, z: 6, yaw: -0.15, vx: 300 / speedScale });
+  engine.setInput({ throttle: 1 });
+
+  engine.step(1 / 60);
+  assert.equal(state.surface, 'offtrack');
+  assert.ok(state.speedKmh <= 150);
+  assert.ok(Math.hypot(state.vx, state.vy) * speedScale <= 150 + 1e-9);
+
+  Object.assign(state, { x: -0.30, yaw: 0, vy: 0, yawRate: 0 });
+  for (let frame = 0; frame < 60; frame++) engine.step(1 / 60);
+  assert.equal(state.surface, 'offtrack');
+  assert.ok(state.speedKmh < 100, `offtrack speed after a second at full throttle: ${state.speedKmh}`);
 });
 
 test('parked idle on sloped track holds position with zero micro-creep or suspension jitter', () => {

@@ -5,7 +5,7 @@ export const SPA_SCALE = 24;
 export const REF_HIGH_SPEED_KMH = 360;
 export const REF_HIGH_SPEED_MPS = REF_HIGH_SPEED_KMH / 3.6 / SPA_SCALE;
 export const ASPHALT_HALF_WIDTH = 0.255;
-export const KERB_HALF_WIDTH = 0.345;
+export const KERB_HALF_WIDTH = 0.34;
 export const CORRIDOR_HALF_WIDTH = 0.56;
 
 // 1:24 比例 F1 几何参数（轴距 0.145m ≈ 实车 3.48m）
@@ -17,6 +17,8 @@ const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
 const CORNER_STEER_BOOST = 1.9925;
+const LOW_SPEED_TURN_GAIN = 0.7;
+const OFFTRACK_MAX_MPS = 150 / (3.6 * SPA_SCALE);
 const PACEJKA_STIFFNESS = 8.2;
 const PACEJKA_SHAPE = 1.42;
 const PEAK_LATERAL_SLIP = Math.tan(Math.PI / (2 * PACEJKA_SHAPE)) / PACEJKA_STIFFNESS;
@@ -259,7 +261,23 @@ export function buildSpaTrack(rawPoints) {
     return { ...sample, index: bestIdx, lateral };
   }
 
-  return { points, totalLength, sampleAt, project, attachRoadProfile, sampleSurface };
+  let leftKerbs = [];
+  let rightKerbs = [];
+
+  function attachKerbRuns(runs) {
+    leftKerbs = runs.filter(([, , side]) => side < 0);
+    rightKerbs = runs.filter(([, , side]) => side > 0);
+  }
+
+  function driveSurface(s, lateral) {
+    const offset = Math.abs(lateral);
+    if (offset <= ASPHALT_HALF_WIDTH) return 'asphalt';
+    const kerbs = lateral < 0 ? leftKerbs : rightKerbs;
+    if (offset <= KERB_HALF_WIDTH && kerbs.some(([start, end]) => s >= start && s <= end)) return 'kerb';
+    return 'offtrack';
+  }
+
+  return { points, totalLength, sampleAt, project, attachRoadProfile, sampleSurface, attachKerbRuns, driveSurface };
 }
 
 function computeGearAndRpm(speedKmh, throttle, reversing) {
@@ -386,6 +404,85 @@ export function createRaceEngine(track) {
     brakeDrift.setBrake(input.brake, state.phase === 'racing' ? state.vx * (3.6 * SPA_SCALE) : 0);
   }
 
+  function settleOnTrack(dt, searchIndex = state.trackIndex) {
+    // 5. 贴合起伏斯帕海拔与柔性护栏边界
+    const proj = track.project(state.x, state.z, searchIndex);
+    state.trackIndex = proj.index;
+    state.lateral = proj.lateral;
+
+    if (Math.abs(state.lateral) > CORRIDOR_HALF_WIDTH) {
+      const wallSign = Math.sign(state.lateral);
+      // 推离护栏表面 2.5 cm 安全余量，彻底打破贴墙每帧重复触发粘滞
+      const safeLat = wallSign * (CORRIDOR_HALF_WIDTH - 0.025);
+      state.x = proj.x + proj.rx * safeLat;
+      state.z = proj.z + proj.rz * safeLat;
+      state.lateral = safeLat;
+
+      const tHoriz = Math.hypot(proj.tx, proj.tz) || 1;
+      const htx = proj.tx / tHoriz;
+      const htz = proj.tz / tHoriz;
+      const nx = wallSign * proj.rx;
+      const nz = wallSign * proj.rz;
+
+      const sinY = Math.sin(state.yaw);
+      const cosY = Math.cos(state.yaw);
+      const wvx = sinY * state.vx - cosY * state.vy;
+      const wvz = cosY * state.vx + sinY * state.vy;
+
+      const vTan = wvx * htx + wvz * htz;
+      const vOut = wvx * nx + wvz * nz;
+      const speed = Math.hypot(wvx, wvz);
+
+      // 与帧率无关的切向刮擦阻尼 + 柔和向内弹性回弹，避免撞墙速度瞬间归零卡死
+      let newVTan = vTan;
+      let newVOut = vOut;
+      let impact = 0;
+      if (vOut > 0) {
+        impact = speed > 1e-4 ? Math.min(1, vOut / speed) : 1;
+        const scrapeKeep = Math.exp(-(1.2 + impact * 3.2) * dt);
+        newVTan = vTan * scrapeKeep;
+        newVOut = -Math.max(0.18, vOut * 0.35);
+      } else {
+        newVOut = Math.min(vOut, -0.1);
+      }
+
+      // 仅当车头指向墙外时顺护栏弹性偏转至略朝赛道内侧的切线方向，绝不阻碍玩家主动向内转向
+      const noseOut = sinY * nx + cosY * nz;
+      const headingAlong = sinY * htx + cosY * htz;
+      if (noseOut > 0.02 && state.vx >= -0.02) {
+        const trackYaw = Math.atan2(htx, htz);
+        const guideYaw =
+          headingAlong >= -0.25
+            ? normalizeAngle(trackYaw + wallSign * 0.14)
+            : normalizeAngle(trackYaw + Math.PI - wallSign * 0.14);
+        const diff = normalizeAngle(guideYaw - state.yaw);
+        const alignRate = Math.min(1, dt * 14 + (vOut > 0.05 ? impact * 0.42 : 0));
+        state.yaw = normalizeAngle(state.yaw + diff * alignRate);
+        // 仅削弱继续往墙外拐的角速度，保留向赛道内侧脱困的角速度
+        if (state.yawRate * wallSign < 0) state.yawRate *= 0.2;
+      }
+
+      const newWvx = htx * newVTan + nx * newVOut;
+      const newWvz = htz * newVTan + nz * newVOut;
+      const nSin = Math.sin(state.yaw);
+      const nCos = Math.cos(state.yaw);
+      state.vx = newWvx * nSin + newWvz * nCos;
+      state.vy = -newWvx * nCos + newWvz * nSin;
+    }
+
+    state.surface = track.driveSurface(proj.s, state.lateral);
+    let totalSpeedMps = Math.hypot(state.vx, state.vy);
+    if (state.surface === 'offtrack' && totalSpeedMps > OFFTRACK_MAX_MPS) {
+      const scale = OFFTRACK_MAX_MPS / totalSpeedMps;
+      state.vx *= scale;
+      state.vy *= scale;
+      totalSpeedMps = OFFTRACK_MAX_MPS;
+    }
+    state.speedMps = state.vx >= 0 ? totalSpeedMps : -totalSpeedMps;
+    state.speedKmh = totalSpeedMps * 3.6 * SPA_SCALE;
+    return proj;
+  }
+
   function step(rawDt) {
     const dt = clampDt(rawDt);
     if (dt === 0) return state;
@@ -404,7 +501,8 @@ export function createRaceEngine(track) {
       const targetRpm = 5200 + input.throttle * 6200;
       state.rpm = damp(state.rpm, targetRpm, 11, dt);
       state.steerAngle = damp(state.steerAngle, input.steer, 14, dt);
-      state.frontSteerRad = -state.steerAngle * MAX_FRONT_WHEEL_ANGLE * (1 + CORNER_STEER_BOOST);
+      const turn = state.steerAngle * MAX_FRONT_WHEEL_ANGLE * (1 + CORNER_STEER_BOOST);
+      state.frontSteerRad = -Math.atan(Math.tan(turn) * (1 + LOW_SPEED_TURN_GAIN));
       return state;
     }
 
@@ -426,19 +524,20 @@ export function createRaceEngine(track) {
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
     const maxWheelSteerRad = Math.max(0.055, MAX_FRONT_WHEEL_ANGLE * (1 - 0.8 * Math.pow(speedRatio, 0.72)));
     // 右转 steerAngle > 0 -> 轮胎顺时针转（Three.js Y 轴 rotation.y 为负值）
-    const deltaRight = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift) * (1 + CORNER_STEER_BOOST * cornerResponse);
+    const baseTurn = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift) * (1 + CORNER_STEER_BOOST * cornerResponse);
+    // Multiply curvature without asking the front wheels to turn beyond 90 degrees.
+    const turnGain = LOW_SPEED_TURN_GAIN * cornerResponse;
+    const deltaRight = turnGain ? Math.atan(Math.tan(baseTurn) * (1 + turnGain)) : baseTurn;
     state.frontSteerRad = -deltaRight;
 
-    const absLat = Math.abs(state.lateral);
-    state.surface =
-      absLat <= ASPHALT_HALF_WIDTH ? 'asphalt' : absLat <= KERB_HALF_WIDTH ? 'kerb' : 'offtrack';
+    const projBefore = track.project(state.x, state.z, state.trackIndex);
+    state.surface = track.driveSurface(projBefore.s, projBefore.lateral);
 
     const surfaceGrip = state.surface === 'asphalt' ? 1.0 : state.surface === 'kerb' ? 0.90 : 0.56;
     const surfaceDrag = state.surface === 'asphalt' ? 0.08 : state.surface === 'kerb' ? 0.22 : 1.1;
 
     // 1. 空气动力学下压力（随车速平方提升并设上限防高速数值震荡）
     const downforce = 1 + 1.95 * Math.min(6, rawSpeedNorm * rawSpeedNorm);
-    const projBefore = track.project(state.x, state.z, state.trackIndex);
     const horizBefore = Math.hypot(projBefore.tx, projBefore.tz) || 1;
     const headingDot = (Math.sin(state.yaw) * projBefore.tx + Math.cos(state.yaw) * projBefore.tz) / horizBefore;
     const gravityAccel = -projBefore.grade * headingDot * 0.41;
@@ -457,6 +556,9 @@ export function createRaceEngine(track) {
     const coastFactor = Math.max(0, 1 - throttle);
     const coastDrag = coastFactor * (0.017 * state.vx * Math.abs(state.vx) + surfaceDrag * state.vx);
     let ax = isParkedIdle ? 0 : driveAccel - coastDrag + gravityAccel;
+    if (state.surface === 'offtrack') {
+      ax -= 0.91 * state.vx;
+    }
 
     let brakeForce = 0;
     if (!isParkedIdle && brake > 0.02) {
@@ -522,7 +624,7 @@ export function createRaceEngine(track) {
           const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.72 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
-          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 0.82 * cornerResponse);
+          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 1.82 * cornerResponse);
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio - 1.8 * cornerResponse);
           const driftYawTorque = -deltaRight * drift * 58;
@@ -546,79 +648,13 @@ export function createRaceEngine(track) {
       }
     }
 
-    const totalSpeedMps = Math.hypot(state.vx, state.vy);
-    state.speedMps = state.vx >= 0 ? totalSpeedMps : -totalSpeedMps;
-    state.wheelSpin += (state.vx * dt) / 0.0165;
-
     // 侧滑与重刹烟雾/啸叫强度计算
     const slipRaw = Math.max(0, (maxSlip - 0.09) * 3.8) * Math.min(1, Math.abs(state.vx) / 0.8);
     const brakeLock = brake > 0.7 && state.vx > 1.2 && state.surface !== 'asphalt' ? 0.65 : 0;
     state.slipIntensity = damp(state.slipIntensity, Math.min(1, Math.max(slipRaw, brakeLock, drift * 0.62)), 12, dt);
 
-    // 5. 贴合起伏斯帕海拔与柔性护栏边界
-    const proj = track.project(state.x, state.z, projBefore.index);
-    state.trackIndex = proj.index;
-    state.lateral = proj.lateral;
-
-    if (Math.abs(state.lateral) > CORRIDOR_HALF_WIDTH) {
-      const wallSign = Math.sign(state.lateral);
-      // 推离护栏表面 2.5 cm 安全余量，彻底打破贴墙每帧重复触发粘滞
-      const safeLat = wallSign * (CORRIDOR_HALF_WIDTH - 0.025);
-      state.x = proj.x + proj.rx * safeLat;
-      state.z = proj.z + proj.rz * safeLat;
-      state.lateral = safeLat;
-
-      const tHoriz = Math.hypot(proj.tx, proj.tz) || 1;
-      const htx = proj.tx / tHoriz;
-      const htz = proj.tz / tHoriz;
-      const nx = wallSign * proj.rx;
-      const nz = wallSign * proj.rz;
-
-      const sinY = Math.sin(state.yaw);
-      const cosY = Math.cos(state.yaw);
-      const wvx = sinY * state.vx - cosY * state.vy;
-      const wvz = cosY * state.vx + sinY * state.vy;
-
-      const vTan = wvx * htx + wvz * htz;
-      const vOut = wvx * nx + wvz * nz;
-      const speed = Math.hypot(wvx, wvz);
-
-      // 与帧率无关的切向刮擦阻尼 + 柔和向内弹性回弹，避免撞墙速度瞬间归零卡死
-      let newVTan = vTan;
-      let newVOut = vOut;
-      let impact = 0;
-      if (vOut > 0) {
-        impact = speed > 1e-4 ? Math.min(1, vOut / speed) : 1;
-        const scrapeKeep = Math.exp(-(1.2 + impact * 3.2) * dt);
-        newVTan = vTan * scrapeKeep;
-        newVOut = -Math.max(0.18, vOut * 0.35);
-      } else {
-        newVOut = Math.min(vOut, -0.1);
-      }
-
-      // 仅当车头指向墙外时顺护栏弹性偏转至略朝赛道内侧的切线方向，绝不阻碍玩家主动向内转向
-      const noseOut = sinY * nx + cosY * nz;
-      const headingAlong = sinY * htx + cosY * htz;
-      if (noseOut > 0.02 && state.vx >= -0.02) {
-        const trackYaw = Math.atan2(htx, htz);
-        const guideYaw =
-          headingAlong >= -0.25
-            ? normalizeAngle(trackYaw + wallSign * 0.14)
-            : normalizeAngle(trackYaw + Math.PI - wallSign * 0.14);
-        const diff = normalizeAngle(guideYaw - state.yaw);
-        const alignRate = Math.min(1, dt * 14 + (vOut > 0.05 ? impact * 0.42 : 0));
-        state.yaw = normalizeAngle(state.yaw + diff * alignRate);
-        // 仅削弱继续往墙外拐的角速度，保留向赛道内侧脱困的角速度
-        if (state.yawRate * wallSign < 0) state.yawRate *= 0.2;
-      }
-
-      const newWvx = htx * newVTan + nx * newVOut;
-      const newWvz = htz * newVTan + nz * newVOut;
-      const nSin = Math.sin(state.yaw);
-      const nCos = Math.cos(state.yaw);
-      state.vx = newWvx * nSin + newWvz * nCos;
-      state.vy = -newWvx * nCos + newWvz * nSin;
-    }
+    const proj = settleOnTrack(dt, projBefore.index);
+    state.wheelSpin += (state.vx * dt) / 0.0165;
 
     if (!isParkedIdle) {
       state.y = damp(state.y, proj.y, 26, dt);
@@ -641,7 +677,6 @@ export function createRaceEngine(track) {
     state.latG = isParkedIdle ? 0 : totalLatAccel / 0.41;
     state.longG = isParkedIdle ? 0 : ax / 0.41;
 
-    state.speedKmh = isParkedIdle ? 0 : Math.abs(state.speedMps) * 3.6 * SPA_SCALE;
     if (state.speedKmh > 5) {
       state.heavePhase += dt * (28 + state.speedKmh * 0.42);
     }
@@ -696,5 +731,5 @@ export function createRaceEngine(track) {
   }
 
   reset();
-  return { state, reset, setInput, step };
+  return { state, reset, setInput, step, settleOnTrack };
 }

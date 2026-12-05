@@ -1,6 +1,9 @@
+import { clampDt } from './motion.js';
+import { resolveRaceContact } from './race-contact.js';
 import { createRaceEngine, SPA_SCALE } from './spa-drive.js';
 
 const SPEED_SCALE = 3.6 * SPA_SCALE;
+const MAX_DUEL_STEP = 1 / 120;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function buildSpeedProfile(track) {
@@ -12,13 +15,13 @@ function buildSpeedProfile(track) {
     const after = track.sampleAt(s + 0.75);
     const headingChange = Math.atan2(after.tx, after.tz) - Math.atan2(before.tx, before.tz);
     const curvature = Math.abs(Math.atan2(Math.sin(headingChange), Math.cos(headingChange))) / 1.5;
-    return clamp(Math.sqrt(0.95 / Math.max(curvature, 0.001)), 62 / SPEED_SCALE, 242 / SPEED_SCALE);
+    return clamp(Math.sqrt(1.25 / Math.max(curvature, 0.001)), 72 / SPEED_SCALE, 345 / SPEED_SCALE);
   });
   // Carry each corner's speed limit backward into its braking zone, including across the finish line.
   for (let i = count * 2 - 1; i >= 0; i--) {
     const index = i % count;
     const nextSpeed = speeds[(index + 1) % count];
-    speeds[index] = Math.min(speeds[index], Math.sqrt(nextSpeed ** 2 + 2 * 0.65 * spacing));
+    speeds[index] = Math.min(speeds[index], Math.sqrt(nextSpeed ** 2 + 2 * 0.88 * spacing));
   }
   return (s) => {
     const sample = s / spacing;
@@ -45,7 +48,7 @@ export function createComputerRacer(track) {
     if (state.phase === 'racing') {
       const position = track.project(state.x, state.z, state.trackIndex);
       const speed = Math.max(0, state.vx);
-      const aim = track.sampleAt(position.s + 0.28 + speed * 0.29);
+      const aim = track.sampleAt(position.s + 0.28 + speed * 0.32);
       const error = Math.atan2(aim.x - state.x, aim.z - state.z) - state.yaw;
       const speedError = targetSpeedAt(position.s) - state.speedKmh;
       engine.setInput({
@@ -58,7 +61,24 @@ export function createComputerRacer(track) {
   }
 
   reset();
-  return { state, reset, step };
+  return { state, reset, step, settleOnTrack: engine.settleOnTrack };
+}
+
+export function stepAiDuel(player, computer, rawDt) {
+  const dt = clampDt(rawDt);
+  const steps = Math.ceil(dt / MAX_DUEL_STEP);
+  const h = dt / Math.max(1, steps);
+  for (let i = 0; i < steps; i++) {
+    player.step(h);
+    if (computer.state.phase === 'finished') continue;
+    computer.step(h);
+    if (player.state.phase !== 'racing' || computer.state.phase !== 'racing') continue;
+    if (resolveRaceContact(player.state, computer.state)) {
+      player.settleOnTrack(h);
+      computer.settleOnTrack(h);
+    }
+  }
+  return player.state;
 }
 
 export function generateReferenceLap(track, record) {

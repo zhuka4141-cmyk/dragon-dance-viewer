@@ -773,17 +773,19 @@ function exitDriveMode() {
   viewer.stopDrive();
 }
 
-driveToggle.addEventListener('click', () => {
+function openRaceModePicker() {
   const best = ghostStore.getBest();
   ghostSource.textContent = best
     ? `Your highest top-speed lap: ${Math.round(best.maxSpeedKmh)} km/h · ${formatLapTime(best.lapTime)}`
     : 'Ghost Duel starts with a reference lap. Finish a lap to record your own ghost.';
   raceModeDialog.showModal();
-});
+}
+driveToggle.addEventListener('click', openRaceModePicker);
 raceModeDialog.addEventListener('click', (event) => {
   const mode = event.target.closest('button[data-race-mode]')?.dataset.raceMode;
   if (!mode) return;
   raceModeDialog.close();
+  if (viewer?.getDriveMode()) exitDriveMode();
   enterDriveMode(mode);
 });
 leaderboardToggle.addEventListener('click', () => openLeaderboard());
@@ -814,7 +816,7 @@ function restartRace() {
   viewer?.restartDrive(ghostStore.getBest());
 }
 driveRestartBtn.addEventListener('click', restartRace);
-finishRetryBtn.addEventListener('click', restartRace);
+finishRetryBtn.addEventListener('click', openRaceModePicker);
 driveMuteBtn.addEventListener('click', () => {
   if (!viewer) return;
   isAudioMuted = viewer.setAudioMuted(!isAudioMuted);

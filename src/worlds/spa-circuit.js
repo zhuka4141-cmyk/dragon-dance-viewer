@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ASPHALT_HALF_WIDTH, buildSpaTrack } from '../spa-drive.js';
+import { ASPHALT_HALF_WIDTH, KERB_HALF_WIDTH, buildSpaTrack } from '../spa-drive.js';
 import { getLampGlowTexture } from '../spa-enhance.js';
 
 const COLOR_MEADOW = new THREE.Color(0x596f38);
@@ -840,10 +840,10 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
               [0.255, 0.001, colEdge],
               [0.275, 0.004, col],
               [0.325, 0.004, col],
-              [0.34, -0.006, colEdge],
+              [KERB_HALF_WIDTH, -0.006, colEdge],
             ]
           : () => [
-              [-0.34, -0.006, colEdge],
+              [-KERB_HALF_WIDTH, -0.006, colEdge],
               [-0.325, 0.004, col],
               [-0.275, 0.004, col],
               [-0.255, 0.001, colEdge],
@@ -2188,6 +2188,7 @@ export function createSpaCircuit(data) {
   buildDistantRidges(group);
   const { queryTerrainHeight } = buildTerrain(group, data, curveData, pitRange);
   const { kerbRuns, outerCorners } = buildRoadSystem(group, curveData, curveData.markS, pitRange);
+  curveData.track.attachKerbRuns(kerbRuns);
   buildVerges(group, curveData, pitRange, queryTerrainHeight);
   const startGantry = buildFurniture(group, curveData, curveData.markS, pitRange, outerCorners, queryTerrainHeight);
   const { exclusions, footprints } = buildBuildings(group, curveData, curveData.markS, pitRange, queryTerrainHeight);
