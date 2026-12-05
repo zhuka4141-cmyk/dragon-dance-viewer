@@ -16,6 +16,7 @@ const GEAR_LIMITS_KMH = [0, 82, 132, 178, 222, 260, 294, 324, 360];
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
+const CORNER_STEER_BOOST = 0.33;
 
 function normalizeAngle(rad) {
   let a = rad;
@@ -402,7 +403,7 @@ export function createRaceEngine(track) {
       const targetRpm = 5200 + input.throttle * 6200;
       state.rpm = damp(state.rpm, targetRpm, 11, dt);
       state.steerAngle = damp(state.steerAngle, input.steer, 14, dt);
-      state.frontSteerRad = -state.steerAngle * MAX_FRONT_WHEEL_ANGLE;
+      state.frontSteerRad = -state.steerAngle * MAX_FRONT_WHEEL_ANGLE * (1 + CORNER_STEER_BOOST);
       return state;
     }
 
@@ -415,12 +416,16 @@ export function createRaceEngine(track) {
     // 方向盘平滑阻尼 + 速度自适应转向比（高速时渐进收紧前轮转角保持稳定性）
     const rawSpeedNorm = Math.abs(state.vx) / REF_HIGH_SPEED_MPS;
     const speedRatio = Math.min(1, rawSpeedNorm);
+    // Give normal cornering more authority below 108 km/h, then taper it out by 263 km/h.
+    // Keep the extra response out of the main slide and ease it back in as the tires settle.
+    const highSpeedBlend = Math.min(1, Math.max(0, (speedRatio - 0.30) / 0.43));
+    const cornerResponse = (1 - highSpeedBlend ** 2 * (3 - 2 * highSpeedBlend)) * Math.max(0, 1 - drift * 4);
     const buildingSteer = steerInput * state.steerAngle >= 0 && Math.abs(steerInput) > Math.abs(state.steerAngle);
     const steerSpeed = buildingSteer ? 13 - 5 * drift : 17;
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
     const maxWheelSteerRad = Math.max(0.055, MAX_FRONT_WHEEL_ANGLE * (1 - 0.8 * Math.pow(speedRatio, 0.72)));
     // 右转 steerAngle > 0 -> 轮胎顺时针转（Three.js Y 轴 rotation.y 为负值）
-    const deltaRight = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift);
+    const deltaRight = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift) * (1 + CORNER_STEER_BOOST * cornerResponse);
     state.frontSteerRad = -deltaRight;
 
     const absLat = Math.abs(state.lateral);
@@ -513,9 +518,9 @@ export function createRaceEngine(track) {
           const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.72 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
-          const yawTorque = -(fyFront * LF - fyRear * LR) * 32.0;
+          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 0.65 * cornerResponse);
 
-          const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio);
+          const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio - 1.8 * cornerResponse);
           const driftYawTorque = -deltaRight * drift * 58;
           state.yawRate += (yawTorque + yawDamp + driftYawTorque) * h;
           state.vy += (ay + state.vx * state.yawRate - state.vy * 1.6) * h;

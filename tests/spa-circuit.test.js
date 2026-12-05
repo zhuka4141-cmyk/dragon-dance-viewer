@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { ASPHALT_HALF_WIDTH, createRaceEngine, SPA_SCALE } from '../src/spa-drive.js';
 import { createSpaCircuit } from '../src/worlds/spa-circuit.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -118,4 +119,44 @@ test('building and grandstand footprints clear track centerline and scene stays 
   });
 
   assert.ok(totalTriangles < 1_600_000, `Triangle budget exceeded: ${totalTriangles}`);
+});
+
+test('ordinary steering keeps the car on the asphalt through La Source, Les Combes, and Bus Stop', () => {
+  const { track } = built;
+  const corners = [
+    { name: 'la_source', speed: 75, approach: 2.5, exit: 3.8 },
+    { name: 'les_combes', speed: 111, approach: 3, exit: 4.8 },
+    { name: 'bus_stop', speed: 75, approach: 2.6, exit: 4.8 },
+  ];
+  for (const { name, speed, approach, exit } of corners) {
+    const start = track.sampleAt(markArcLength(track, name) - approach);
+    const race = createRaceEngine(track);
+    while (race.state.phase === 'countdown') race.step(0.05);
+    const state = race.state;
+    Object.assign(state, {
+      x: start.x, y: start.y, z: start.z, trackIndex: start.index, trackS: start.s,
+      yaw: Math.atan2(start.tx, start.tz), vx: speed / (3.6 * SPA_SCALE), speedKmh: speed,
+    });
+    const segmentLength = approach + exit;
+    let progressed = 0;
+    let maxOffset = 0;
+    for (let step = 0; step < 1400; step++) {
+      const near = track.project(state.x, state.z, state.trackIndex);
+      const aim = track.sampleAt(near.s + 0.28 + Math.max(0, state.vx) * 0.29);
+      const headingError = Math.atan2(aim.x - state.x, aim.z - state.z) - state.yaw;
+      const steer = -Math.atan2(Math.sin(headingError), Math.cos(headingError)) * 3.35;
+      const speedError = speed - state.speedKmh;
+      race.setInput({
+        steer,
+        throttle: Math.max(0, Math.min(0.60, speedError * 0.032)),
+        brake: Math.max(0, Math.min(0.34, -speedError * 0.027)),
+      });
+      race.step(1 / 120);
+      maxOffset = Math.max(maxOffset, Math.abs(state.lateral));
+      progressed = (state.trackS - start.s + track.totalLength) % track.totalLength;
+      if (progressed > segmentLength && progressed < segmentLength * 2) break;
+    }
+    assert.ok(progressed > segmentLength && progressed < segmentLength * 2, `${name} did not reach the corner exit`);
+    assert.ok(maxOffset < ASPHALT_HALF_WIDTH, `${name} left the asphalt at a ${maxOffset.toFixed(3)} offset`);
+  }
 });

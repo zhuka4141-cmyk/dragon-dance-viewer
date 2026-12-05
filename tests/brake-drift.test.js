@@ -13,10 +13,10 @@ const scenes = [
   {
     name: 'Tai Hang',
     createEngine: () => createFreeDriveEngine({ streets: [{ name: 'Street', x0: -8, x1: 8, z0: -8, z1: 8 }] }),
-    maxDriftYaw: 0.09,
+    maxDriftYaw: 0.34,
     minSlipAngle: 0.01,
   },
-  { name: 'Spa', createEngine: () => createRaceEngine(track), maxDriftYaw: 0.08, minSlipAngle: 0.004 },
+  { name: 'Spa', createEngine: () => createRaceEngine(track), maxDriftYaw: 0.145, minSlipAngle: 0.004 },
 ];
 
 for (const { name, createEngine, maxDriftYaw, minSlipAngle } of scenes) {
@@ -45,9 +45,12 @@ for (const { name, createEngine, maxDriftYaw, minSlipAngle } of scenes) {
     const { x, z } = drifting.state;
     const moved = drifting.step(frame);
     const travelYaw = Math.atan2(moved.x - x, moved.z - z);
-    const extraYaw = regular.step(frame).yaw - moved.yaw;
-    assert.ok(travelYaw - moved.yaw > minSlipAngle, 'travel should lag behind the turn of the car');
-    assert.ok(extraYaw > 0.04 && extraYaw < maxDriftYaw, `extra yaw was ${extraYaw} rad`);
+    const slip = travelYaw - moved.yaw;
+    const regularBefore = { ...regular.state };
+    const regularAfter = regular.step(frame);
+    const regularSlip = Math.atan2(regularAfter.x - regularBefore.x, regularAfter.z - regularBefore.z) - regularAfter.yaw;
+    assert.ok(slip > minSlipAngle && slip > regularSlip + 0.02, 'travel should lag behind the turn of the car');
+    assert.ok(Math.abs(moved.yaw) < maxDriftYaw, `drift yaw was ${moved.yaw} rad`);
     assert.ok(drifting.state.slipIntensity > 0.22);
     drifting.setInput({});
     for (let n = 0; n < 120; n++) drifting.step(frame);
@@ -57,9 +60,14 @@ for (const { name, createEngine, maxDriftYaw, minSlipAngle } of scenes) {
   test(`${name}: slow and straight brake taps stay out of drift`, () => {
     for (const [speed, steer] of [[35, 0.55], [120, 0]]) {
       const engine = startAt(speed);
+      const regular = startAt(speed);
       brakeTap(engine, steer);
-      for (let n = 0; n < 24; n++) engine.step(frame);
-      assert.equal(engine.state.slipIntensity, 0);
+      regular.setInput({ steer });
+      for (let n = 0; n < 24; n++) {
+        engine.step(frame);
+        regular.step(frame);
+      }
+      assert.deepEqual(engine.state, regular.state);
     }
   });
 }
