@@ -35,14 +35,23 @@ export function mountMinimap(element, points) {
   element.querySelector('#map-route-outline').setAttribute('d', route);
   element.querySelector('#map-route').setAttribute('d', route);
   element.querySelector('#map-start').setAttribute('d', startLine);
-  const car = element.querySelector('#map-car');
-  let lastTransform;
-  return ({ x, z, yaw }) => {
-    const [mapX, mapY] = project(x, z);
-    const rotation = -yaw * 180 / Math.PI;
-    const transform = `translate(${mapX.toFixed(2)} ${mapY.toFixed(2)}) rotate(${rotation.toFixed(1)})`;
-    if (transform === lastTransform) return;
-    car.setAttribute('transform', transform);
-    lastTransform = transform;
+  function createMarker(id) {
+    const marker = element.querySelector(id);
+    let previous;
+    return (pose) => {
+      const [mapX, mapY] = pose ? project(pose.x, pose.z) : [0, 0];
+      const rotation = pose ? -pose.yaw * 180 / Math.PI : 0;
+      const transform = pose ? `translate(${mapX.toFixed(2)} ${mapY.toFixed(2)}) rotate(${rotation.toFixed(1)})` : null;
+      if (transform === previous) return;
+      if (transform) marker.setAttribute('transform', transform);
+      if (!previous || !transform) marker.setAttribute('visibility', transform ? 'visible' : 'hidden');
+      previous = transform;
+    };
+  }
+  const car = createMarker('#map-car');
+  const rival = createMarker('#map-rival');
+  return (state) => {
+    car(state);
+    rival(state.rival);
   };
 }

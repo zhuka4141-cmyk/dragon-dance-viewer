@@ -554,26 +554,41 @@ main.is-overview:not(.is-driving) #roam-pad {
 main.is-driving #drive-hud { opacity: 1; }
 main:not(.is-driving) #drive-hud { visibility: hidden; }
 
-.race-minimap {
+.race-map {
   position: absolute;
   top: calc(max(14px, env(safe-area-inset-top)) + 60px);
   right: max(16px, env(safe-area-inset-right));
   width: clamp(118px, 16vw, 164px);
+  pointer-events: none;
+}
+.race-minimap {
+  display: block;
+  width: 100%;
   height: auto;
   aspect-ratio: 1;
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 16px;
   background: rgba(11, 17, 24, 0.83);
-  pointer-events: none;
 }
 .map-route-outline, .map-route, .map-start { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .map-route-outline { stroke: #495565; stroke-width: 7; }
 .map-route { stroke: #dae4ee; stroke-width: 3; }
 .map-start { stroke: #fff; stroke-width: 2; }
 .map-car { fill: #ff9b43; stroke: #161b23; stroke-width: 1.5; stroke-linejoin: round; }
+.map-rival { fill: #83d9ff; stroke: #12222e; stroke-width: 1.5; stroke-linejoin: round; }
+.rival-status {
+  margin: 4px 0 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  color: #a8e5ff;
+  background: rgba(11, 17, 24, 0.9);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
 
 @media (min-height: 501px) and (max-width: 1150px) {
-  .race-minimap { top: calc(max(14px, env(safe-area-inset-top)) + 164px); }
+  .race-map { top: calc(max(14px, env(safe-area-inset-top)) + 164px); }
 }
 
 .drive-top {
@@ -867,6 +882,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
   color: #ffc58f;
 }
 .finish-card h2 { margin: 6px 0 16px; font-size: 26px; }
+.finish-rival { margin: -8px 0 14px; color: #a8e5ff; font-size: 13px; }
 .finish-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1124,12 +1140,12 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .loader-visual { width: min(390px, 76vw, 88vh); }
   .loader-panel { padding: 12px 16px; }
   main.is-driving .scene-tools { visibility: hidden; }
-  .race-minimap {
+  .race-map {
     top: calc(max(6px, env(safe-area-inset-top)) + 50px);
     right: max(10px, env(safe-area-inset-right));
     width: clamp(78px, 31vh, 132px);
-    border-radius: 12px;
   }
+  .race-minimap { border-radius: 12px; }
 
   .drive-top {
     inset: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto max(8px, env(safe-area-inset-left));
@@ -1217,3 +1233,33 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .loader-car, .loader-glow, .loader-fill::after { animation: none; }
   * { transition-duration: 0.14s !important; }
 }
+
+#race-mode-dialog {
+  width: min(400px, calc(100% - 28px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(10px, 4vh, 20px);
+  border: 1px solid #647486;
+  border-radius: 18px;
+  background: #182431;
+  color: #f5f7fb;
+}
+#race-mode-dialog::backdrop { background: rgba(5, 11, 18, 0.65); }
+.race-mode-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.race-mode-head h2 { margin: 0; font-size: 20px; }
+.race-mode-head .lb-close-btn { width: 44px; height: 44px; }
+.race-mode-options { display: grid; gap: 8px; }
+.race-mode-options button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #647486;
+  border-radius: 10px;
+  background: #273748;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.race-mode-options button:hover, .race-mode-options button:focus-visible { background: #384f66; }
+.race-mode-note { margin: 10px 0 0; color: #bacadb; font-size: 12px; line-height: 1.35; }

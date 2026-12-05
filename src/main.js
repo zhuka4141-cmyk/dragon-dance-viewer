@@ -3,6 +3,7 @@ import { descriptions } from './parts.js';
 import { mountMinimap } from './race-minimap.js';
 import { clampDt, damp } from './motion.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
+import { createGhostStore } from './ghost-lap.js';
 import { MAX_WHEEL_ROTATION, rotateSteeringWheel } from './steering-wheel.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
@@ -22,6 +23,11 @@ const detail = document.getElementById('detail');
 const leader = document.getElementById('part-leader');
 
 const driveToggle = document.getElementById('drive-toggle');
+const raceModeDialog = document.getElementById('race-mode-dialog');
+const ghostSource = document.getElementById('ghost-source');
+const rivalStatus = document.getElementById('rival-status');
+const finishHeading = document.getElementById('finish-heading');
+const finishRival = document.getElementById('finish-rival');
 const assemblyToggle = document.getElementById('assembly-toggle');
 const leaderboardToggle = document.getElementById('leaderboard-toggle');
 const overviewToggle = document.getElementById('overview-toggle');
@@ -80,6 +86,7 @@ driveRestartBtn.innerHTML = rotateIcon;
 lbRefreshBtn.innerHTML = rotateIcon;
 
 const leaderboard = createLeaderboardClient();
+const ghostStore = createGhostStore();
 
 let exploded = false;
 let overview = false;
@@ -684,6 +691,12 @@ function updateDriveTelemetry(data) {
   hudTime.textContent = formatLapTime(data.lapTime);
   hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.progress)).toFixed(4)})`;
 
+  const { rival } = data;
+  if (rival) {
+    const rivalLabel = rival.finishTime === null ? rival.name : `${rival.name} · Finished`;
+    if (rivalStatus.textContent !== rivalLabel) rivalStatus.textContent = rivalLabel;
+  }
+
   if (data.phase === 'finished') {
     const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
     if (!spaFinishHandled) {
@@ -701,6 +714,14 @@ function updateDriveTelemetry(data) {
       spaSubmitScoreBtn.textContent = 'Submit time';
       setStatusMsg(spaSubmitStatus, '');
     }
+    const rivalTime = rival?.targetTime;
+    if (rival) {
+      const difference = rivalTime === null ? Infinity : rivalTime - data.lapTime;
+      const result = Math.abs(difference) < 0.001 ? 'Draw' : difference > 0 ? 'You Win' : 'Rival Wins';
+      const detail = rivalTime === null ? `${rival.name} is still racing.` : `${rival.name} · ${formatLapTime(rivalTime)}`;
+      if (finishHeading.textContent !== result) finishHeading.textContent = result;
+      if (finishRival.textContent !== detail) finishRival.textContent = detail;
+    }
     driveFinishEl.classList.add('is-visible');
     driveFinishEl.setAttribute('aria-hidden', 'false');
   } else {
@@ -710,7 +731,7 @@ function updateDriveTelemetry(data) {
   }
 }
 
-function enterDriveMode() {
+function enterDriveMode(mode) {
   if (!viewer) return;
   select(null);
   closeLeaderboard();
@@ -718,7 +739,10 @@ function enterDriveMode() {
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
 
-  if (!viewer.startDrive()) return;
+  if (!viewer.startDrive(mode, ghostStore.getBest())) return;
+  finishHeading.textContent = 'Lap Complete';
+  finishRival.hidden = mode === 'solo';
+  rivalStatus.hidden = mode === 'solo';
   lastHudUpdate = -Infinity;
   syncCameraButton();
   stage.dataset.drive = 'spa';
@@ -749,7 +773,19 @@ function exitDriveMode() {
   viewer.stopDrive();
 }
 
-driveToggle.addEventListener('click', enterDriveMode);
+driveToggle.addEventListener('click', () => {
+  const best = ghostStore.getBest();
+  ghostSource.textContent = best
+    ? `Your highest top-speed lap: ${Math.round(best.maxSpeedKmh)} km/h · ${formatLapTime(best.lapTime)}`
+    : 'Ghost Duel starts with a reference lap. Finish a lap to record your own ghost.';
+  raceModeDialog.showModal();
+});
+raceModeDialog.addEventListener('click', (event) => {
+  const mode = event.target.closest('button[data-race-mode]')?.dataset.raceMode;
+  if (!mode) return;
+  raceModeDialog.close();
+  enterDriveMode(mode);
+});
 leaderboardToggle.addEventListener('click', () => openLeaderboard());
 lbCloseBtn.addEventListener('click', closeLeaderboard);
 lbRefreshBtn.addEventListener('click', () => {
@@ -771,16 +807,14 @@ finishLeaderboardBtn.addEventListener('click', () => openLeaderboard());
 driveCameraBtn.addEventListener('click', toggleFirstPersonView);
 driveExitBtn.addEventListener('click', exitDriveMode);
 finishExitBtn.addEventListener('click', exitDriveMode);
-driveRestartBtn.addEventListener('click', () => {
+function restartRace() {
   resetFinishSubmitStates();
   driveFinishEl.classList.remove('is-visible');
-  viewer?.restartDrive();
-});
-finishRetryBtn.addEventListener('click', () => {
-  resetFinishSubmitStates();
-  driveFinishEl.classList.remove('is-visible');
-  viewer?.restartDrive();
-});
+  driveFinishEl.setAttribute('aria-hidden', 'true');
+  viewer?.restartDrive(ghostStore.getBest());
+}
+driveRestartBtn.addEventListener('click', restartRace);
+finishRetryBtn.addEventListener('click', restartRace);
 driveMuteBtn.addEventListener('click', () => {
   if (!viewer) return;
   isAudioMuted = viewer.setAudioMuted(!isAudioMuted);
@@ -789,6 +823,7 @@ driveMuteBtn.addEventListener('click', () => {
 
 // ===== 全局键盘监听（Esc、上帝视角 WASD、驾驶方向盘/油门/刹车） =====
 window.addEventListener('keydown', (event) => {
+  if (raceModeDialog.open) return;
   const isEditing = event.target instanceof HTMLElement && Boolean(event.target.closest('input, textarea'));
   if (isEditing) {
     if (event.key === 'Escape') {
@@ -832,9 +867,7 @@ window.addEventListener('keydown', (event) => {
       driveInput.keyBrake = true;
       syncDriveControls();
     } else if (key === 'r') {
-      resetFinishSubmitStates();
-      driveFinishEl.classList.remove('is-visible');
-      viewer.restartDrive();
+      if (!event.repeat) restartRace();
     }
     return;
   }
@@ -913,6 +946,7 @@ async function start() {
     onSelect: select,
     onAnchorMove: positionAnnotation,
     onDriveTelemetry: updateDriveTelemetry,
+    onLapRecorded: (replay) => ghostStore.save(replay),
     onContextLost: () => fallback(new Error('WebGL context lost')),
   });
 

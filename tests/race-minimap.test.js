@@ -16,8 +16,11 @@ test('the marker follows actual position and turns right with the car', () => {
   const attributes = new Map();
   const map = { querySelector: (id) => ({ setAttribute: (name, value) => attributes.set(`${id}.${name}`, value) }) };
   const update = mountMinimap(map, track.points);
-  update({ x: 6, z: 12, yaw: -Math.PI / 2 });
+  update({ x: 6, z: 12, yaw: -Math.PI / 2, rival: { x: 6, z: 18, yaw: 0 } });
   assert.equal(attributes.get('#map-car.transform'), 'translate(80.00 80.00) rotate(90.0)');
+  assert.equal(attributes.get('#map-rival.transform'), 'translate(80.00 47.00) rotate(0.0)');
+  assert.equal(attributes.get('#map-rival.visibility'), 'visible');
   update({ x: 6, z: 18, yaw: 0 });
   assert.equal(attributes.get('#map-car.transform'), 'translate(80.00 47.00) rotate(0.0)');
+  assert.equal(attributes.get('#map-rival.visibility'), 'hidden');
 });

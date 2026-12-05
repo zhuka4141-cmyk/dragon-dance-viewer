@@ -7,6 +7,8 @@ import { createCarPose } from './car-pose.js';
 import { loadSpaWorld, SPA_ESTIMATED_BYTES } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
 import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
+import { createComputerRacer, generateReferenceLap } from './race-rival.js';
+import { createGhostPlayback, createLapRecorder } from './ghost-lap.js';
 import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
 import { createOutdoorEnvironment, createSkyDome } from './spa-enhance.js';
@@ -135,6 +137,21 @@ export async function createViewer(container, parts, events) {
 
   const pose = createCarPose(model, mappings);
   pose.set(0);
+  const rivalRig = new THREE.Group();
+  const rivalModel = model.clone();
+  const rivalMaterial = new THREE.MeshStandardMaterial({ color: 0x55bfff, roughness: 0.45, metalness: 0.2 });
+  const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x82d8ff, transparent: true, opacity: 0.32, depthWrite: false });
+  const rivalMeshes = [];
+  rivalModel.traverse((node) => {
+    if (!node.isMesh) return;
+    node.castShadow = false;
+    node.receiveShadow = false;
+    rivalMeshes.push(node);
+  });
+  rivalRig.add(rivalModel);
+  rivalRig.rotation.order = 'YXZ';
+  rivalRig.visible = false;
+  scene.add(rivalRig);
 
   // 精确记录每个轮子/轮盖在组装态下的初始四元数与共享轮心枢轴（同侧轮盖与轮胎共享同一转向主销与滚动轴）。
   const wheelBox = new THREE.Box3();
@@ -238,6 +255,12 @@ export async function createViewer(container, parts, events) {
   let driveMode = null;
   let firstPerson = false;
   let spaEngine = null;
+  let computer = null;
+  let ghost = null;
+  let referenceLap = null;
+  let recordLap = null;
+  let rivalElapsed = 0;
+  let rivalName = '';
   let driveShadowPrimed = false;
   let prevLightsLit = 0;
   let prevDrivePhase = '';
@@ -628,9 +651,50 @@ export async function createViewer(container, parts, events) {
   const surfaceState = { y: 0, bankRoll: 0, initialized: false };
   let shadowElapsed = 0;
 
+  function resetRival(savedReplay) {
+    recordLap = createLapRecorder();
+    rivalElapsed = 0;
+    computer = null;
+    ghost = null;
+    rivalRig.visible = driveMode !== 'solo';
+    if (driveMode === 'ai') {
+      computer = createComputerRacer(world.track);
+      rivalName = 'AI';
+    } else if (driveMode === 'ghost') {
+      const replay = savedReplay ?? (referenceLap ??= generateReferenceLap(world.track, createLapRecorder()));
+      ghost = { time: replay.lapTime, play: createGhostPlayback(replay) };
+      rivalName = savedReplay ? 'Top-Speed Ghost' : 'Reference Ghost';
+    }
+    const material = driveMode === 'ghost' ? ghostMaterial : rivalMaterial;
+    for (const mesh of rivalMeshes) mesh.material = material;
+  }
+
+  function stepRival(dt, player) {
+    if (!computer && !ghost) return null;
+    rivalElapsed = prevDrivePhase === 'finished' ? rivalElapsed + dt : player.lapTime;
+    let pose;
+    let finishTime = null;
+    if (computer) {
+      pose = computer.state.phase === 'finished' ? computer.state : computer.step(dt);
+      const surface = world.track.sampleSurface(pose.x, pose.z, pose.trackIndex);
+      rivalRig.position.set(pose.x, surface.surfaceY + pose.heave + 0.002, pose.z);
+      rivalRig.rotation.set(pose.pitch, pose.yaw, surface.bankRoll + pose.roll);
+      if (pose.phase === 'finished') finishTime = pose.lapTime;
+    } else {
+      pose = ghost.play(rivalElapsed);
+      rivalRig.position.set(pose.x, pose.y, pose.z);
+      rivalRig.rotation.set(pose.pitch, pose.yaw, pose.roll);
+      if (rivalElapsed >= ghost.time) finishTime = ghost.time;
+    }
+    // Leave the finish line open once the rival has finished its lap.
+    rivalRig.visible = finishTime === null;
+    return { x: pose.x, z: pose.z, yaw: pose.yaw, name: rivalName, finishTime, targetTime: ghost?.time ?? finishTime };
+  }
+
   function stepSpaDrive(dt) {
     if (!spaEngine) return false;
     const st = spaEngine.step(dt);
+    const rival = stepRival(dt, st);
 
     // 同步点亮 3D 斯帕发车龙门架上的 5 组实体 F1 红灯！
     world?.startGantry?.setLights(st.phase === 'countdown' ? st.lightsLit : 0);
@@ -677,6 +741,8 @@ export async function createViewer(container, parts, events) {
     carRig.position.set(st.x, carY + st.heave, st.z);
     carRig.rotation.order = 'YXZ';
     carRig.rotation.set(st.pitch, st.yaw, surfaceState.bankRoll + st.roll);
+    const replay = recordLap(st, carRig.position.y, carRig.rotation.z);
+    if (replay) events.onLapRecorded?.(replay);
     // 真实前轮左右转向 + 四轮高速同心滚动（保留初始 +90° 姿态 + 共享主销）
     applyWheelTransform(st.wheelSpin, st.frontSteerRad);
 
@@ -775,6 +841,7 @@ export async function createViewer(container, parts, events) {
       x: st.x,
       z: st.z,
       yaw: st.yaw,
+      rival,
     });
     return true;
   }
@@ -1171,7 +1238,7 @@ export async function createViewer(container, parts, events) {
       }
       invalidate();
     },
-    startDrive() {
+    startDrive(mode = 'solo', savedReplay) {
       if (!world?.track || driveMode) return false;
       driveSavedOverview = overview;
       driveSavedExplode = explodeTarget;
@@ -1199,8 +1266,9 @@ export async function createViewer(container, parts, events) {
       prevLightsLit = 0;
       prevDrivePhase = '';
 
-      driveMode = 'spa';
+      driveMode = mode;
       spaEngine = createRaceEngine(world.track);
+      resetRival(savedReplay);
       syncHelmetVisibility();
       resetRenderBudget();
       audio.startEngine();
@@ -1210,12 +1278,13 @@ export async function createViewer(container, parts, events) {
     setDriveInput(input) {
       spaEngine?.setInput(input);
     },
-    restartDrive() {
+    restartDrive(savedReplay) {
       if (!spaEngine) return;
       prevLightsLit = 0;
       prevDrivePhase = '';
       resetCarRig();
       spaEngine.reset();
+      resetRival(savedReplay);
       audio.startEngine();
       invalidate();
     },
@@ -1223,6 +1292,10 @@ export async function createViewer(container, parts, events) {
       if (!driveMode) return;
       driveMode = null;
       spaEngine = null;
+      computer = null;
+      ghost = null;
+      recordLap = null;
+      rivalRig.visible = false;
       syncHelmetVisibility();
       audio.stopEngine();
       camera.up.set(0, 1, 0);

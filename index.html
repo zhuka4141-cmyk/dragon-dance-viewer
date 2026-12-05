@@ -40,7 +40,7 @@
 
     <!-- 右上角液态玻璃工具栏（带全量平滑切换动画） -->
     <div class="scene-tools">
-      <button id="drive-toggle" class="tool-button tool-accent" type="button" hidden aria-label="Drive" title="Drive">
+      <button id="drive-toggle" class="tool-button tool-accent" type="button" hidden aria-haspopup="dialog" aria-label="Drive" title="Drive">
         <span class="btn-icon" aria-hidden="true"></span>
         <span>Drive</span>
       </button>
@@ -58,6 +58,19 @@
         </span>
       </button>
     </div>
+
+    <dialog id="race-mode-dialog" aria-labelledby="race-mode-title">
+      <header class="race-mode-head">
+        <h2 id="race-mode-title">Choose Race Mode</h2>
+        <form method="dialog"><button class="lb-close-btn" aria-label="Cancel">×</button></form>
+      </header>
+      <div class="race-mode-options">
+        <button type="button" data-race-mode="solo">Solo Lap</button>
+        <button type="button" data-race-mode="ai">AI Duel</button>
+        <button type="button" data-race-mode="ghost" aria-describedby="ghost-source">Ghost Duel</button>
+      </div>
+      <p id="ghost-source" class="race-mode-note"></p>
+    </dialog>
 
     <p id="viewer-status" role="status" aria-live="polite"></p>
 
@@ -126,12 +139,16 @@
       </div>
 
       <!-- 斯帕 F1 驾驶：左下交互式方向盘 + 右下油门刹车踏板 -->
-      <svg id="race-minimap" class="race-minimap" viewBox="0 0 160 160" role="img" aria-label="Spa circuit map with your current position and heading">
-        <path id="map-route-outline" class="map-route-outline" />
-        <path id="map-route" class="map-route" />
-        <path id="map-start" class="map-start" />
-        <path id="map-car" class="map-car" d="M0 -10 L6.5 7 L0 4 L-6.5 7 Z" />
-      </svg>
+      <div class="race-map">
+        <svg id="race-minimap" class="race-minimap" viewBox="0 0 160 160" role="img" aria-label="Spa circuit map and racer positions">
+          <path id="map-route-outline" class="map-route-outline" />
+          <path id="map-route" class="map-route" />
+          <path id="map-start" class="map-start" />
+          <path id="map-rival" class="map-rival" d="M0 -8 L5.5 6 L0 3 L-5.5 6 Z" visibility="hidden" />
+          <path id="map-car" class="map-car" d="M0 -10 L6.5 7 L0 4 L-6.5 7 Z" />
+        </svg>
+        <p id="rival-status" class="rival-status" hidden></p>
+      </div>
       <div id="spa-controls" class="spa-controls">
         <div id="wheel-pad" class="wheel-pad" aria-label="Steering wheel">
           <div id="steering-wheel" class="steering-wheel">
@@ -183,7 +200,8 @@
       <div id="drive-finish" class="drive-finish" aria-hidden="true">
         <div class="finish-card">
           <span class="finish-eyebrow">SPA-FRANCORCHAMPS · 1 LAP</span>
-          <h2>Lap Complete</h2>
+          <h2 id="finish-heading">Lap Complete</h2>
+          <p id="finish-rival" class="finish-rival" hidden></p>
           <div class="finish-grid">
             <div><span>Lap time</span><strong id="finish-lap-time">00:00.000</strong></div>
             <div><span>Avg. speed</span><strong id="finish-avg-speed">0 km/h</strong></div>
