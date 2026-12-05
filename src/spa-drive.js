@@ -18,7 +18,7 @@ const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
 const CORNER_STEER_BOOST = 1.9925;
 const LOW_SPEED_TURN_GAIN = 0.7;
-const OFFTRACK_MAX_MPS = 150 / (3.6 * SPA_SCALE);
+const OFFTRACK_TARGET_MPS = 150 / (3.6 * SPA_SCALE);
 const PACEJKA_STIFFNESS = 8.2;
 const PACEJKA_SHAPE = 1.42;
 const PEAK_LATERAL_SLIP = Math.tan(Math.PI / (2 * PACEJKA_SHAPE)) / PACEJKA_STIFFNESS;
@@ -471,13 +471,7 @@ export function createRaceEngine(track) {
     }
 
     state.surface = track.driveSurface(proj.s, state.lateral);
-    let totalSpeedMps = Math.hypot(state.vx, state.vy);
-    if (state.surface === 'offtrack' && totalSpeedMps > OFFTRACK_MAX_MPS) {
-      const scale = OFFTRACK_MAX_MPS / totalSpeedMps;
-      state.vx *= scale;
-      state.vy *= scale;
-      totalSpeedMps = OFFTRACK_MAX_MPS;
-    }
+    const totalSpeedMps = Math.hypot(state.vx, state.vy);
     state.speedMps = state.vx >= 0 ? totalSpeedMps : -totalSpeedMps;
     state.speedKmh = totalSpeedMps * 3.6 * SPA_SCALE;
     return proj;
@@ -557,7 +551,10 @@ export function createRaceEngine(track) {
     const coastDrag = coastFactor * (0.017 * state.vx * Math.abs(state.vx) + surfaceDrag * state.vx);
     let ax = isParkedIdle ? 0 : driveAccel - coastDrag + gravityAccel;
     if (state.surface === 'offtrack') {
-      ax -= 0.91 * state.vx;
+      const groundSpeed = Math.hypot(state.vx, state.vy);
+      const excessFraction = groundSpeed > OFFTRACK_TARGET_MPS ? 1 - OFFTRACK_TARGET_MPS / groundSpeed : 0;
+      // Increase drag above the off-track target for fast, continuous deceleration.
+      ax -= (0.91 + 0.75 * excessFraction) * state.vx;
     }
 
     let brakeForce = 0;

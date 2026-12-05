@@ -110,7 +110,7 @@ test('race engine respects F1 countdown, has no hard top speed cap, and accelera
   );
 });
 
-test('leaving the racing surface caps speed immediately and slows the car under full throttle', () => {
+test('leaving the racing surface slows quickly and continuously under full throttle', () => {
   const points = Array.from({ length: 101 }, (_, i) => [0, 0, i * 0.5]);
   const track = buildSpaTrack([...points, [10, 0, 50], [10, 0, 0]]);
   track.attachKerbRuns([[3, 5, 1]]);
@@ -118,21 +118,29 @@ test('leaving the racing surface caps speed immediately and slows the car under 
   assert.equal(track.driveSurface(4, -0.28), 'offtrack');
   assert.equal(track.driveSurface(6, 0.28), 'offtrack');
 
-  const engine = createRaceEngine(track);
-  const { state } = engine;
-  const speedScale = 3.6 * SPA_SCALE;
-  Object.assign(state, { phase: 'racing', x: -0.25, z: 6, yaw: -0.15, vx: 300 / speedScale });
-  engine.setInput({ throttle: 1 });
+  for (const frameRate of [30, 60, 120]) {
+    const engine = createRaceEngine(track);
+    const { state } = engine;
+    const dt = 1 / frameRate;
+    Object.assign(state, { phase: 'racing', x: -0.2548, z: 6, yaw: -0.025, vx: 300 / (3.6 * SPA_SCALE) });
+    engine.setInput({ throttle: 1 });
 
-  engine.step(1 / 60);
-  assert.equal(state.surface, 'offtrack');
-  assert.ok(state.speedKmh <= 150);
-  assert.ok(Math.hypot(state.vx, state.vy) * speedScale <= 150 + 1e-9);
+    engine.step(dt);
+    assert.equal(state.surface, 'offtrack');
+    assert.ok(state.speedKmh > 290, `unexpected speed on crossing the edge: ${state.speedKmh}`);
 
-  Object.assign(state, { x: -0.30, yaw: 0, vy: 0, yawRate: 0 });
-  for (let frame = 0; frame < 60; frame++) engine.step(1 / 60);
-  assert.equal(state.surface, 'offtrack');
-  assert.ok(state.speedKmh < 100, `offtrack speed after a second at full throttle: ${state.speedKmh}`);
+    let timeTo150 = null;
+    for (let frame = 1; frame <= frameRate * 2; frame++) {
+      const previousSpeed = state.speedKmh;
+      engine.step(dt);
+      assert.equal(state.surface, 'offtrack');
+      assert.ok(state.speedKmh < previousSpeed);
+      assert.ok(previousSpeed - state.speedKmh < 400 * dt);
+      if (state.speedKmh <= 150 && timeTo150 === null) timeTo150 = frame * dt;
+    }
+    assert.ok(timeTo150 > 0.5 && timeTo150 < 1, `time to slow to 150 km/h: ${timeTo150}`);
+    assert.ok(state.speedKmh < 100);
+  }
 });
 
 test('parked idle on sloped track holds position with zero micro-creep or suspension jitter', () => {
