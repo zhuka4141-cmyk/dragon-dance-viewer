@@ -7,16 +7,16 @@ out.mkdir(parents=True, exist_ok=True)
 s = bpy.context.scene
 # Blender world axes: lateral X, tail +Y, up Z.
 parts = [
- ('shell','主车身',(0,0,.012)), ('nose','车鼻和前翼',(0,-.045,.009)),
- ('tail','尾翼',(0,.047,.024)), ('rear-wheel-l','左后轮',(.044,0,0)),
- ('rear-wheel-r','右后轮',(-.044,0,0)), ('rear-cap-l','左后轮盖',(.077,0,0)),
- ('rear-cap-r','右后轮盖',(-.077,0,0)), ('front-cap-l','左前轮盖',(.077,0,0)),
- ('front-cap-r','右前轮盖',(-.077,0,0)), ('front-wheel-l','左前轮',(.044,0,0)),
- ('front-wheel-r','右前轮',(-.044,0,0)), ('front-axle','前轴和轮架',(0,-.024,-.017)),
- ('rear-axle','后轴和轮架',(0,.019,-.017)), ('helmet','车手头盔',(0,0,.079)),
- ('halo','座舱和 Halo',(0,0,.052)), ('tether','导向环',(0,-.012,-.037)),
+ ('shell','Main body',(0,0,.012)), ('nose','Nose and front wing',(0,-.045,.009)),
+ ('tail','Rear wing',(0,.047,.024)), ('rear-wheel-l','Left rear wheel',(.044,0,0)),
+ ('rear-wheel-r','Right rear wheel',(-.044,0,0)), ('rear-cap-l','Left rear wheel cover',(.077,0,0)),
+ ('rear-cap-r','Right rear wheel cover',(-.077,0,0)), ('front-cap-l','Left front wheel cover',(.077,0,0)),
+ ('front-cap-r','Right front wheel cover',(-.077,0,0)), ('front-wheel-l','Left front wheel',(.044,0,0)),
+ ('front-wheel-r','Right front wheel',(-.044,0,0)), ('front-axle','Front axle and carriers',(0,-.024,-.017)),
+ ('rear-axle','Rear axle and carriers',(0,.019,-.017)), ('helmet','Driver helmet',(0,0,.079)),
+ ('halo','Cockpit and halo',(0,0,.052)), ('tether','Tether guide',(0,-.012,-.037)),
  # Follow the shell bore axis and clear the displaced rear wing by 15 mm.
- ('co2','CO₂ 气瓶',(0,.108,.012)),
+ ('co2','CO₂ cartridge',(0,.108,.012)),
 ]
 meshes = [o for o in s.objects if o.type == 'MESH' and not o.name.startswith('Studio')]
 assert len(meshes) == len(parts)

@@ -84,7 +84,7 @@ function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 }
 
 export async function createViewer(container, parts, events) {
   const reportProgress = (ratio, stage) => events.onProgress?.({ ratio, stage });
-  reportProgress(0.05, '初始化三维渲染引擎');
+  reportProgress(0.05, 'Starting the 3D engine');
 
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
   const scene = new THREE.Scene();
@@ -102,7 +102,7 @@ export async function createViewer(container, parts, events) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  renderer.domElement.setAttribute('aria-label', '龙舞赛车交互三维模型');
+  renderer.domElement.setAttribute('aria-label', 'Interactive 3D model of the Dragon Dance race car');
 
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const loadWorld = createWorldLoader(loader);
@@ -110,12 +110,12 @@ export async function createViewer(container, parts, events) {
   let mappings;
   let helmetNode = null;
   try {
-    reportProgress(0.08, '加载三维赛车模型');
+    reportProgress(0.08, 'Loading the race car');
     ({ scene: model } = await loader.loadAsync('./assets/dragon.glb', (progress) => {
       const p = normalizeLoadProgress(progress.loaded, progress.total, DRAGON_ESTIMATED_BYTES);
-      reportProgress(0.08 + p * 0.7, '加载三维赛车模型');
+      reportProgress(0.08 + p * 0.7, 'Loading the race car');
     }));
-    reportProgress(0.8, '解析赛车部件与环境光照');
+    reportProgress(0.8, 'Preparing car parts and lighting');
     const nodes = new Map(model.children.map((node) => [node.name, node]));
     helmetNode = nodes.get('helmet') ?? null;
     mappings = parts.map(({ id, offset }) => {
@@ -128,7 +128,7 @@ export async function createViewer(container, parts, events) {
     scene.environment = pmrem.fromScene(room).texture;
     room.dispose();
     pmrem.dispose();
-    reportProgress(0.86, '构建默认三维场景');
+    reportProgress(0.86, 'Building the 3D scene');
   } catch (error) {
     controls.dispose();
     renderer.dispose();
@@ -1298,7 +1298,7 @@ export async function createViewer(container, parts, events) {
       const loaded = await loadWorld(id, (progress) => {
         const ratio = normalizeLoadProgress(progress.loaded, progress.total, estimated || 2_000_000);
         if (isInitial) {
-          reportProgress(0.86 + ratio * 0.1, '构建默认三维场景');
+          reportProgress(0.86 + ratio * 0.1, 'Building the 3D scene');
         } else {
           onWorldProgress?.(ratio);
         }
@@ -1307,9 +1307,9 @@ export async function createViewer(container, parts, events) {
       const nextWorld = { id, ...loaded };
       if (isInitial) {
         swapWorldGroup(nextWorld, true);
-        reportProgress(0.98, '渲染首帧画面');
+        reportProgress(0.98, 'Rendering the first frame');
         renderer.render(scene, camera);
-        reportProgress(1, '就绪');
+        reportProgress(1, 'Ready');
         invalidate();
         return true;
       }

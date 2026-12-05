@@ -95,7 +95,7 @@ function makeSignAtlas() {
   canvas.width = canvas.height = SIGN_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const font = 'Arial, "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif';
+  const font = 'Arial, sans-serif';
   const text = (value, x, y, width, size, color, weight = 700, align = 'center') => {
     ctx.font = `${weight} ${size}px ${font}`;
     ctx.textAlign = align;
@@ -119,34 +119,28 @@ function makeSignAtlas() {
     paint(w, h);
     ctx.restore();
   };
-  const bilingual = (key, chinese, english) => sign(key, '#efeee6', '#262b2c', (w) => {
-    text(chinese, 22, 47, w - 90, 62, '#14181a', 700, 'left');
-    text(english, 22, 112, w - 90, 49, '#14181a', 700, 'left');
-    text('12', w - 38, 48, 52, 33, '#23282a');
+  const streetSign = (key, name) => sign(key, '#efeee6', '#262b2c', (w, h) => {
+    text(name, w / 2, h / 2, w - 50, 70, '#14181a');
   });
-  sign('museum', null, null, (w) => {
-    text('\u5927\u5751\u706b\u9f8d\u6587\u5316\u9928', w / 2, 46, w - 46, 99, '#191914');
-    text('TAI HANG FIRE DRAGON HERITAGE CENTRE', w / 2, 121, w - 54, 35, '#22211c');
+  sign('museum', null, null, (w, h) => {
+    text('TAI HANG FIRE DRAGON HERITAGE CENTRE', w / 2, h / 2, w - 46, 46, '#191914');
   });
-  bilingual('school', '\u66f8\u9928\u8857', 'School Street');
-  bilingual('lane', '\u7b2c\u4e00\u5df7', 'First Lane');
+  streetSign('school', 'School Street');
+  streetSign('lane', 'First Lane');
   sign('heritage', '#512d22', '#af8a66', (w) => {
-    text('\u5927\u5751\u706b\u9f8d\u6587\u5316\u9928', w / 2, 72, w - 48, 37, '#f4e4cb');
-    text('TAI HANG FIRE DRAGON', w / 2, 119, w - 50, 23, '#e8d3b6');
-    text('HERITAGE CENTRE', w / 2, 149, w - 50, 23, '#e8d3b6');
+    text('TAI HANG FIRE DRAGON', w / 2, 74, w - 48, 34, '#f4e4cb');
+    text('HERITAGE CENTRE', w / 2, 119, w - 50, 30, '#e8d3b6');
   });
   sign('parking', '#e4e6df', '#31434a', (w) => {
     ctx.fillStyle = '#306998';
     ctx.fillRect(20, 20, w - 40, 153);
     text('P', w / 2, 105, w - 53, 147, '#eff0e8');
-    text('\u505c\u8eca\u4f4d', w / 2, 216, w - 35, 44, '#1e2425');
-    text('Parking', w / 2, 264, w - 40, 41, '#1e2425');
-    text('\u2190', w / 2, 305, 190, 41, '#1e2425');
+    text('Parking', w / 2, 226, w - 40, 48, '#1e2425');
+    text('←', w / 2, 288, 190, 56, '#1e2425');
   });
   sign('restaurant', '#d2c8b3', null, (w, h) => text('E L E M E N T A R Y', w / 2, h / 2 + 3, w - 58, 61, '#242720', 600));
   sign('shop', '#384f4f', '#a8b294', (w, h) => {
-    text('\u5927\u5751', w * 0.25, h / 2 + 3, 240, 69, '#eaddbb');
-    text('TAI HANG', w * 0.7, h / 2 + 3, 376, 64, '#eaddbb');
+    text('TAI HANG', w / 2, h / 2 + 3, w - 64, 72, '#eaddbb');
   });
   sign('address', '#232d2b', '#a7a38f', (w, h) => text('12', w / 2, h / 2 + 3, w - 48, 117, '#e9e3ce'));
   sign('menu', '#2b3130', '#bfa17e', (w) => {
@@ -158,20 +152,19 @@ function makeSignAtlas() {
     }
   });
   sign('temple', '#5c1414', '#d8b468', (w, h) => {
-    text('\u84ee\u82b1\u5bae', w / 2, h / 2 + 2, w - 40, 62, '#f5dc93');
+    text('LIN FA TEMPLE', w / 2, h / 2 + 2, w - 40, 48, '#f5dc93');
   });
   sign('teahouse', '#a82c24', '#f2e4c4', (w, h) => {
-    text('\u8336\u9910\u5ef3', w / 2, h / 2 + 2, w - 34, 56, '#fff4dc');
+    text('LOCAL CAFÉ', w / 2, h / 2 + 2, w - 34, 48, '#fff4dc');
   });
-  sign('store', '#2a5a4e', '#d9caa2', (w) => {
-    text('\u58eb\u591a', w / 2, 40, w - 30, 44, '#f5edd6');
-    text('STORE', w / 2, 81, w - 34, 24, '#e2d4ae');
+  sign('store', '#2a5a4e', '#d9caa2', (w, h) => {
+    text('GENERAL STORE', w / 2, h / 2 + 2, w - 34, 42, '#f5edd6');
   });
   sign('pharmacy', '#f2eee4', '#2e5e46', (w, h) => {
-    text('\u85e5\u623f', w / 2, h / 2 + 2, w - 28, 56, '#1f4f38');
+    text('PHARMACY', w / 2, h / 2 + 2, w - 28, 44, '#1f4f38');
   });
   sign('hardware', '#2e3e4f', '#c7b589', (w, h) => {
-    text('\u4e94\u91d1', w / 2, h / 2 + 2, w - 26, 56, '#efe6ce');
+    text('HARDWARE', w / 2, h / 2 + 2, w - 26, 44, '#efe6ce');
   });
   const map = new THREE.CanvasTexture(canvas);
   map.name = 'Tai Hang hand-lettered signs';

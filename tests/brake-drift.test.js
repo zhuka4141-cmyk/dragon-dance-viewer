@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createFreeDriveEngine } from '../src/free-drive.js';
+import { buildSpaTrack, createRaceEngine, SPA_SCALE } from '../src/spa-drive.js';
+
+const frame = 1 / 120;
+const track = buildSpaTrack(Array.from({ length: 240 }, (_, index) => {
+  const angle = index * 2 * Math.PI / 240;
+  return [34 * (1 - Math.cos(angle)), 0, 34 * Math.sin(angle)];
+}));
+
+const scenes = [
+  {
+    name: 'Tai Hang',
+    createEngine: () => createFreeDriveEngine({ streets: [{ name: 'Street', x0: -8, x1: 8, z0: -8, z1: 8 }] }),
+    maxDriftYaw: 0.09,
+  },
+  { name: 'Spa', createEngine: () => createRaceEngine(track), maxDriftYaw: 0.14 },
+];
+
+for (const { name, createEngine, maxDriftYaw } of scenes) {
+  function startAt(kmh) {
+    const engine = createEngine();
+    engine.reset();
+    while (engine.state.phase === 'countdown') engine.step(0.05);
+    engine.state.vx = kmh / (3.6 * SPA_SCALE);
+    return engine;
+  }
+
+  function brakeTap(engine, steer) {
+    engine.setInput({ brake: 1, steer });
+    engine.setInput({ steer });
+  }
+
+  test(`${name}: a fast brake tap induces a short, controlled slide after release`, () => {
+    const drifting = startAt(120);
+    const regular = startAt(120);
+    brakeTap(drifting, 0.55);
+    regular.setInput({ steer: 0.55 });
+    for (let n = 0; n < 35; n++) {
+      regular.step(frame);
+      drifting.step(frame);
+    }
+    const { x, z } = drifting.state;
+    const moved = drifting.step(frame);
+    const travelYaw = Math.atan2(moved.x - x, moved.z - z);
+    const extraYaw = regular.step(frame).yaw - moved.yaw;
+    assert.ok(travelYaw - moved.yaw > 0.01, 'travel should lag behind the turn of the car');
+    assert.ok(extraYaw > 0.04 && extraYaw < maxDriftYaw, `extra yaw was ${extraYaw} rad`);
+    assert.ok(drifting.state.slipIntensity > 0.22);
+    drifting.setInput({});
+    for (let n = 0; n < 120; n++) drifting.step(frame);
+    assert.ok(drifting.state.slipIntensity < 0.02);
+  });
+
+  test(`${name}: slow and straight brake taps stay out of drift`, () => {
+    for (const [speed, steer] of [[35, 0.55], [120, 0]]) {
+      const engine = startAt(speed);
+      brakeTap(engine, steer);
+      for (let n = 0; n < 24; n++) engine.step(frame);
+      assert.equal(engine.state.slipIntensity, 0);
+    }
+  });
+}

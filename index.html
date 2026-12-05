@@ -1,32 +1,32 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#10161e">
-  <title>龙舞赛车 · 3D 爆炸图</title>
+  <title>Dragon Dance Racing | 3D Viewer</title>
 </head>
 <body>
-  <main id="stage" aria-label="龙舞赛车交互爆炸图" data-scene="tai-hang">
+  <main id="stage" aria-label="Dragon Dance Racing interactive 3D viewer" data-scene="tai-hang">
     <!-- 无 WebGL 静态渲染回退舞台（交叉淡入淡出） -->
     <div id="still-stage" aria-hidden="true">
-      <img id="still" class="still-frame is-active" src="./assets/exploded-transparent.webp" alt="龙舞赛车 Blender 爆炸渲染图">
+      <img id="still" class="still-frame is-active" src="./assets/exploded-transparent.webp" alt="Exploded render of the Dragon Dance race car">
       <img id="still-next" class="still-frame" alt="">
     </div>
 
     <!-- 主 WebGL 画布容器 -->
     <div id="canvas" aria-hidden="true"></div>
 
-    <!-- 3D 场景切换柔焦雾化过渡膜 -->
+    <!-- 3D Scenes切换柔焦雾化过渡膜 -->
     <div id="scene-transition" aria-hidden="true">
       <div id="scene-load-pill" class="scene-load-pill" aria-live="polite">
-        <span id="scene-load-label">正在切换 3D 场景</span>
+        <span id="scene-load-label">Switching scenes</span>
         <span class="scene-load-track"><span id="scene-load-fill"></span></span>
       </div>
     </div>
 
     <!-- 全新液态玻璃加载界面与真实进度条 -->
-    <div id="loader" role="status" aria-live="polite" aria-label="正在加载 3D 查看器">
+    <div id="loader" role="status" aria-live="polite" aria-label="Loading the 3D viewer">
       <div class="loader-backdrop" aria-hidden="true"></div>
       <div class="loader-content">
         <div class="loader-visual">
@@ -41,37 +41,37 @@
           <div class="loader-bar" aria-hidden="true">
             <div id="loader-fill" class="loader-fill"></div>
           </div>
-          <p id="loader-stage" class="loader-stage">正在准备三维渲染引擎</p>
+          <p id="loader-stage" class="loader-stage">Preparing the 3D engine</p>
         </div>
       </div>
     </div>
 
     <!-- 右上角液态玻璃工具栏（带全量平滑切换动画） -->
     <div class="scene-tools">
-      <button id="drive-toggle" class="tool-button tool-accent" type="button" hidden aria-label="开始驾驶" title="开始驾驶">
+      <button id="drive-toggle" class="tool-button tool-accent" type="button" hidden aria-label="Drive" title="Drive">
         <span class="btn-icon" aria-hidden="true"></span>
-        <span>开始驾驶</span>
+        <span>Drive</span>
       </button>
       <button id="assembly-toggle" class="tool-button" type="button" hidden aria-pressed="true">
         <span class="btn-text-swap">
-          <span class="swap-a">复原整车</span>
-          <span class="swap-b">展开零件</span>
+          <span class="swap-a">Assemble</span>
+          <span class="swap-b">Explode</span>
         </span>
       </button>
-      <button id="leaderboard-toggle" class="tool-button icon-only" type="button" aria-label="排行榜" title="排行榜" hidden></button>
-      <button id="overview-toggle" class="tool-button icon-only" type="button" aria-label="场景全景" title="场景全景" aria-pressed="false" hidden>
+      <button id="leaderboard-toggle" class="tool-button icon-only" type="button" aria-label="Leaderboard" title="Leaderboard" hidden></button>
+      <button id="overview-toggle" class="tool-button icon-only" type="button" aria-label="Explore scene" title="Explore scene" aria-pressed="false" hidden>
         <span class="icon-swap">
           <span class="icon-a" aria-hidden="true"></span>
           <span class="icon-b" aria-hidden="true"></span>
         </span>
       </button>
-      <button id="scene-toggle" class="tool-button icon-only" type="button" popovertarget="scene-picker" aria-label="切换场景" title="切换场景" hidden></button>
+      <button id="scene-toggle" class="tool-button icon-only" type="button" popovertarget="scene-picker" aria-label="Switch scene" title="Switch scene" hidden></button>
     </div>
 
     <!-- 场景选择弹窗 -->
     <section id="scene-picker" popover aria-labelledby="scene-title">
-      <h2 id="scene-title">3D 场景</h2>
-      <div id="scene-options" role="group" aria-label="选择 3D 场景"></div>
+      <h2 id="scene-title">3D Scenes</h2>
+      <div id="scene-options" role="group" aria-label="Choose a 3D scene"></div>
       <p id="scene-error" role="status" aria-live="polite"></p>
       <p id="scene-credit"></p>
     </section>
@@ -82,30 +82,30 @@
     <div id="part-leader" aria-hidden="true"></div>
     <aside id="detail" aria-hidden="true" aria-labelledby="part-name" aria-live="polite">
       <div class="detail-surface">
-        <button id="close" type="button" aria-label="关闭部件介绍">×</button>
+        <button id="close" type="button" aria-label="Close part details">×</button>
         <h1 id="part-name"></h1>
         <dl>
-          <dt>是什么</dt><dd id="part-description"></dd>
-          <dt>怎么做的</dt><dd id="part-process"></dd>
-          <dt>有什么用</dt><dd id="part-purpose"></dd>
+          <dt>About</dt><dd id="part-description"></dd>
+          <dt>Modeling</dt><dd id="part-process"></dd>
+          <dt>Purpose</dt><dd id="part-purpose"></dd>
         </dl>
       </div>
     </aside>
 
     <!-- 上帝视角全景漫游虚拟摇杆（桌面支持 WASD，触屏/鼠标可拖动） -->
     <div id="roam-pad" aria-hidden="true">
-      <div id="roam-joystick" class="roam-joystick" role="application" aria-label="上帝视角漫游摇杆">
+      <div id="roam-joystick" class="roam-joystick" role="application" aria-label="Scene exploration joystick">
         <div class="roam-ring"></div>
         <div id="roam-knob" class="roam-knob"></div>
       </div>
-      <span class="roam-hint">WASD / 拖动漫游</span>
+      <span class="roam-hint">WASD or drag to explore</span>
     </div>
 
     <!-- 驾驶与 STEM Racing 竞速极简 HUD + 方向盘操控台 -->
     <div id="drive-hud" aria-hidden="true">
       <div class="drive-top">
         <!-- 五红灯发车灯桥 -->
-        <div id="start-lights" class="start-lights" aria-label="发车信号灯">
+        <div id="start-lights" class="start-lights" aria-label="Race start lights">
           <span class="light-lamp"></span>
           <span class="light-lamp"></span>
           <span class="light-lamp"></span>
@@ -134,17 +134,17 @@
             <div id="hud-progress-fill" class="hud-progress-fill"></div>
           </div>
           <div class="drive-actions">
-            <button id="drive-camera" class="drive-view-btn" type="button" aria-pressed="false" title="切换第一/第三人称视角 (V)">1P 视角</button>
-            <button id="drive-mute" class="drive-mini-btn" type="button" aria-label="切换声音" title="切换声音"></button>
-            <button id="drive-restart" class="drive-mini-btn" type="button" aria-label="重新发车" title="重新发车"></button>
-            <button id="drive-exit" class="drive-exit-btn" type="button">退出驾驶</button>
+            <button id="drive-camera" class="drive-view-btn" type="button" aria-pressed="false" title="Switch camera (V)">Cockpit</button>
+            <button id="drive-mute" class="drive-mini-btn" type="button" aria-label="Toggle sound" title="Toggle sound"></button>
+            <button id="drive-restart" class="drive-mini-btn" type="button" aria-label="Restart" title="Restart"></button>
+            <button id="drive-exit" class="drive-exit-btn" type="button">Exit</button>
           </div>
         </div>
       </div>
 
       <!-- 斯帕 F1 驾驶：左下交互式方向盘 + 右下油门刹车踏板 -->
       <div id="spa-controls" class="spa-controls">
-        <div id="wheel-pad" class="wheel-pad" aria-label="方向盘控制">
+        <div id="wheel-pad" class="wheel-pad" aria-label="Steering wheel">
           <div id="steering-wheel" class="steering-wheel">
             <svg viewBox="0 0 220 220" aria-hidden="true">
               <defs>
@@ -175,17 +175,17 @@
             </svg>
             <span id="wheel-gear" class="wheel-gear">1</span>
           </div>
-          <span class="wheel-hint">拖动转盘 · A / D</span>
+          <span class="wheel-hint">Turn to steer · A / D</span>
         </div>
 
         <div class="pedal-cluster">
-          <button id="pedal-brake" class="pedal-btn pedal-brake" type="button" aria-label="刹车">
+          <button id="pedal-brake" class="pedal-btn pedal-brake" type="button" aria-label="Brake">
             <strong>BRAKE</strong>
-            <span>刹车 · S</span>
+            <span>S</span>
           </button>
-          <button id="pedal-gas" class="pedal-btn pedal-gas" type="button" aria-label="油门">
+          <button id="pedal-gas" class="pedal-btn pedal-gas" type="button" aria-label="Accelerator">
             <strong>GAS</strong>
-            <span>油门 · W</span>
+            <span>W</span>
           </button>
         </div>
       </div>
@@ -194,39 +194,39 @@
       <div id="drive-finish" class="drive-finish" aria-hidden="true">
         <div class="finish-card">
           <span class="finish-eyebrow">SPA-FRANCORCHAMPS · 1 LAP</span>
-          <h2>单圈完赛</h2>
+          <h2>Lap Complete</h2>
           <div class="finish-grid">
-            <div><span>单圈用时</span><strong id="finish-lap-time">00:00.000</strong></div>
-            <div><span>平均时速</span><strong id="finish-avg-speed">0 km/h</strong></div>
-            <div><span>最高时速</span><strong id="finish-max-speed">0 km/h</strong></div>
+            <div><span>Lap time</span><strong id="finish-lap-time">00:00.000</strong></div>
+            <div><span>Avg. speed</span><strong id="finish-avg-speed">0 km/h</strong></div>
+            <div><span>Top speed</span><strong id="finish-max-speed">0 km/h</strong></div>
           </div>
           <form id="spa-score-form" class="finish-submit">
             <div class="finish-submit-row">
-              <input id="spa-driver-input" type="text" maxlength="20" autocomplete="nickname" placeholder="输入车手昵称上榜" aria-label="车手昵称">
-              <button id="spa-submit-score" class="finish-submit-btn" type="submit">上传成绩</button>
+              <input id="spa-driver-input" type="text" maxlength="20" autocomplete="nickname" placeholder="Enter driver nickname" aria-label="Driver nickname">
+              <button id="spa-submit-score" class="finish-submit-btn" type="submit">Submit time</button>
             </div>
             <p id="spa-submit-status" class="submit-status" role="status" aria-live="polite"></p>
           </form>
           <div class="finish-actions">
-            <button id="finish-retry" class="finish-primary" type="button">再来一圈</button>
-            <button id="finish-leaderboard" class="finish-secondary" type="button">排行榜</button>
-            <button id="finish-exit" class="finish-secondary finish-span-2" type="button">返回 3D 查看</button>
+            <button id="finish-retry" class="finish-primary" type="button">Race again</button>
+            <button id="finish-leaderboard" class="finish-secondary" type="button">Leaderboard</button>
+            <button id="finish-exit" class="finish-secondary finish-span-2" type="button">Back to 3D</button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 斯帕赛道竞速排行榜弹窗 -->
+    <!-- 斯帕赛道竞速Leaderboard弹窗 -->
     <div id="leaderboard-modal" class="leaderboard-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="lb-title">
       <div class="leaderboard-card">
         <div class="lb-head">
           <div class="lb-title-wrap">
             <span class="lb-eyebrow">SPA-FRANCORCHAMPS · 1 LAP</span>
-            <h2 id="lb-title">斯帕赛道排行榜</h2>
+            <h2 id="lb-title">Spa Leaderboard</h2>
           </div>
           <div class="lb-head-actions">
-            <button id="lb-refresh" class="drive-mini-btn" type="button" aria-label="刷新榜单" title="刷新榜单"></button>
-            <button id="lb-close" class="lb-close-btn" type="button" aria-label="关闭排行榜">×</button>
+            <button id="lb-refresh" class="drive-mini-btn" type="button" aria-label="Refresh leaderboard" title="Refresh leaderboard"></button>
+            <button id="lb-close" class="lb-close-btn" type="button" aria-label="Close leaderboard">×</button>
           </div>
         </div>
         <div id="lb-list" class="lb-list" role="region" aria-live="polite"></div>

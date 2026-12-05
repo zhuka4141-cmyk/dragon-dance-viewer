@@ -1,22 +1,66 @@
 // 制作说明描述源模型中的建模与表面处理。实体制造工艺未记录。
-const wheel = (position) => [`${position}的轮体，外圈接触赛道。`, '从 CAD 网格导入，表面使用橙色轮缘和轮筒材质。', '在车轴上转动，把车体的滑动变为滚动。'];
-const cover = (position) => [`${position}外侧的圆形轮盖。`, '从 CAD 网格导入，在外侧映射酒红底色与龙舞火焰图案。', '覆盖外露的轮毂区域，展示车队图案。'];
+const wheel = (position) => [
+  `The ${position} wheel, with an outer surface that contacts the track.`,
+  'The CAD mesh uses orange materials for the rim and barrel.',
+  'It rotates on the axle so the car can roll along the track.',
+];
+const cover = (position) => [
+  `The round cover on the outside of the ${position} wheel.`,
+  'The CAD mesh carries a burgundy finish and the Dragon Dance flame graphic.',
+  'It covers the exposed hub and displays the team design.',
+];
 export const descriptions = {
-  shell: ['贯穿赛车中央的主车身，内有座舱和气瓶安装空间。', '从 CAD 导入外壳网格，按顶部和两侧分别投射车队图案，再叠加橙色漆面。', '连接各主要组件，形成车身轮廓并容纳气瓶。'],
-  nose: ['车头最前方的鼻锥和横向前翼。', '从 CAD 导入网格，分配橙色外壳和石墨色内侧材质，再贴上前翼图案。', '形成车头轮廓，引导车头来流向两侧和车底分流。'],
-  tail: ['安装在车尾上方的横向翼面。', '从 CAD 导入尾翼网格，在橙色表面映射赞助商标识和细条纹。', '引导车尾附近的气流，也为车队标识提供展示面。'],
-  'rear-wheel-l': wheel('左后侧'),
-  'rear-wheel-r': wheel('右后侧'),
-  'front-wheel-l': wheel('左前侧'),
-  'front-wheel-r': wheel('右前侧'),
-  'rear-cap-l': cover('左后轮'),
-  'rear-cap-r': cover('右后轮'),
-  'front-cap-l': cover('左前轮'),
-  'front-cap-r': cover('右前轮'),
-  'front-axle': ['前端的横向轮轴与两侧轮架。', '从 CAD 导入轴架组合网格，并分配黑色到橙色的表面材质。', '定位前轮，确定其轴线和左右间距。'],
-  'rear-axle': ['后端的横向轮轴与两侧轮架。', '从 CAD 导入轴架组合网格，并分配黑色到橙色的表面材质。', '定位后轮，保持两侧轮体在同一轴线上。'],
-  helmet: ['位于座舱上方的车手头盔模型。', '从 CAD 导入头盔网格，分别使用银色壳体和深色面罩材质。', '表现车手在座舱中的位置，让模型保留方程式赛车的视觉特征。'],
-  halo: ['围绕头盔的环状 Halo 与下方座舱组件。', '从 CAD 导入组合网格，Halo 使用缎面石墨色，座舱内侧使用深色材质。', '表现方程式赛车的座舱和头部防护结构。'],
-  tether: ['位于车底、供赛道导向线穿过的导向环。', '从 CAD 导入小型环状网格，表面使用从黑色过渡到钢色的材质。', '与赛道导向线配合，限制赛车横向偏移。'],
-  co2: ['装在车尾的 CO₂ 气瓶。', '使用提供的 STL 网格，按毫米转米后放回原装配位置，并赋予哑光镍色材质。', '释放压缩气体，为赛车提供向前的推力。'],
+  shell: [
+    'The central body houses the cockpit and gas cartridge.',
+    'The CAD shell has team graphics on top and along both sides, with an orange paint finish.',
+    'It connects the main components and gives the car its shape.',
+  ],
+  nose: [
+    'The nose cone and front wing sit at the front of the car.',
+    'The CAD mesh has an orange shell, graphite inner surfaces, and front-wing graphics.',
+    'It shapes the nose and directs airflow to the sides and underneath.',
+  ],
+  tail: [
+    'The rear wing spans the top of the tail.',
+    'The CAD mesh carries sponsor markings and thin stripes over the orange finish.',
+    'It guides airflow around the tail and displays the team graphics.',
+  ],
+  'rear-wheel-l': wheel('left rear'),
+  'rear-wheel-r': wheel('right rear'),
+  'front-wheel-l': wheel('left front'),
+  'front-wheel-r': wheel('right front'),
+  'rear-cap-l': cover('left rear'),
+  'rear-cap-r': cover('right rear'),
+  'front-cap-l': cover('left front'),
+  'front-cap-r': cover('right front'),
+  'front-axle': [
+    'The transverse axle and wheel carriers at the front of the car.',
+    'The imported CAD assembly uses finishes ranging from black to orange.',
+    'It locates the front wheels and sets their spacing.',
+  ],
+  'rear-axle': [
+    'The transverse axle and wheel carriers at the rear of the car.',
+    'The imported CAD assembly uses finishes ranging from black to orange.',
+    'It keeps the rear wheels aligned on a common axis.',
+  ],
+  helmet: [
+    'A driver helmet sits above the cockpit.',
+    'The CAD mesh uses a silver shell and a dark visor.',
+    'It shows where the driver sits in a formula-style car.',
+  ],
+  halo: [
+    'The halo surrounds the helmet above the cockpit.',
+    'The CAD assembly uses satin graphite for the halo and a dark finish inside the cockpit.',
+    'It represents the cockpit and head protection structure of a formula-style car.',
+  ],
+  tether: [
+    'A small guide loop under the car for the track tether line.',
+    'The imported CAD mesh uses finishes ranging from black to steel.',
+    'The tether line limits sideways movement on the track.',
+  ],
+  co2: [
+    'The CO₂ cartridge sits at the rear of the car.',
+    'The supplied STL mesh was scaled from millimeters to meters and given a matte nickel finish.',
+    'It releases compressed gas to propel the car forward.',
+  ],
 };

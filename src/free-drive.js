@@ -1,3 +1,4 @@
+import { createBrakeDrift } from './brake-drift.js';
 import { clampDt, damp } from './motion.js';
 
 const WHEELBASE = 0.145;
@@ -71,6 +72,8 @@ export function createFreeDriveEngine({
   const vmax = maxSpeedKmh / 3.6 / 24;
   const vRevMax = 25 / 3.6 / 24;
   const input = { steer: 0, throttle: 0, brake: 0 };
+  const brakeDrift = createBrakeDrift(65);
+  let slipAngle = 0;
 
   const state = {
     phase: 'driving',
@@ -96,10 +99,12 @@ export function createFreeDriveEngine({
     downshiftBlip: 0,
     elapsed: 0,
     bump: 0,
-    streetName: streets[0]?.name ?? '書館街 School Street',
+    streetName: streets[0]?.name ?? 'School Street',
   };
 
   function reset() {
+    brakeDrift.reset();
+    slipAngle = 0;
     state.phase = 'driving';
     state.x = spawn.x;
     state.y = 0;
@@ -132,6 +137,7 @@ export function createFreeDriveEngine({
     input.steer = Math.max(-1, Math.min(1, steer));
     input.throttle = Math.max(0, Math.min(1, throttle));
     input.brake = Math.max(0, Math.min(1, brake));
+    brakeDrift.setBrake(input.brake, state.vx * (3.6 * 24));
   }
 
   function step(rawDt) {
@@ -142,6 +148,7 @@ export function createFreeDriveEngine({
     state.bump = Math.max(0, state.bump - dt * 2.8);
     state.shiftFlash = Math.max(0, state.shiftFlash - dt * 5);
     state.downshiftBlip = Math.max(0, state.downshiftBlip - dt * 4);
+    const drift = brakeDrift.step(dt, state.vx * (3.6 * 24), input.steer);
 
     const prevGear = state.gear;
     let remaining = dt;
@@ -187,15 +194,19 @@ export function createFreeDriveEngine({
       const deltaRight = state.steerAngle * maxWheel;
       state.frontSteerRad = -deltaRight;
 
-      const dyaw = -(v / WHEELBASE) * Math.tan(deltaRight) * h;
+      const dyaw = -(v / WHEELBASE) * Math.tan(deltaRight) * (1 + 0.52 * drift) * h;
       const candYaw = state.yaw + dyaw;
       if (carPoseValid(state.x, state.z, candYaw, streets)) {
         state.yaw = candYaw;
+        slipAngle = Math.max(-0.19, Math.min(0.19, slipAngle - dyaw * drift * 0.85));
       }
 
       // 3. 推进位置并在碰撞人行道/墙体时贴墙滑动或温和回弹
-      const dx = Math.sin(state.yaw) * v * h;
-      const dz = Math.cos(state.yaw) * v * h;
+      // 漂移时车身先转过去，行进方向随后恢复到车头朝向。
+      slipAngle = v > 0 ? damp(slipAngle, 0, 18 - 14 * drift, h) : 0;
+      const travelYaw = state.yaw + slipAngle;
+      const dx = Math.sin(travelYaw) * v * h;
+      const dz = Math.cos(travelYaw) * v * h;
       if (carPoseValid(state.x + dx, state.z + dz, state.yaw, streets)) {
         state.x += dx;
         state.z += dz;
@@ -234,7 +245,7 @@ export function createFreeDriveEngine({
       state.bump = 0;
       state.heave = 0;
     }
-    state.slipIntensity = Math.min(1, Math.max(0, (Math.abs(latAcc) - 1.8) * 0.28));
+    state.slipIntensity = Math.min(1, Math.max(drift * 0.62, (Math.abs(latAcc) - 1.8) * 0.28));
 
     const { gear, rpm } = computeStreetGearAndRpm(state.speedKmh, input.throttle, state.vx < -0.005);
     if (gear > prevGear && prevGear > 0) state.shiftFlash = 1;

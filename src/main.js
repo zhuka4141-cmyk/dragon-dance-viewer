@@ -4,6 +4,7 @@ import { descriptions } from './parts.js';
 import { initScenePicker } from './backgrounds.js';
 import { clampDt, damp } from './motion.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
+import { MAX_WHEEL_ROTATION, rotateSteeringWheel } from './steering-wheel.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
 import driveIcon from 'lucide/icons/flag.svg?raw';
@@ -134,12 +135,12 @@ function tickLoader(now) {
     loadState.raf = requestAnimationFrame(tickLoader);
   }
 }
-setLoadProgress(0.06, '正在初始化三维渲染引擎');
+setLoadProgress(0.06, 'Starting the 3D engine');
 
 // ===== 双层静态回退图平滑交叉淡变 =====
 function switchStill(isExploded) {
   const nextSrc = `./assets/${isExploded ? 'exploded' : 'assembly'}-transparent.webp`;
-  const nextAlt = isExploded ? '龙舞赛车 Blender 爆炸渲染图' : '龙舞赛车 Blender 总装渲染图';
+  const nextAlt = isExploded ? 'Exploded render of the Dragon Dance race car' : 'Assembled render of the Dragon Dance race car';
   if (activeStill.getAttribute('src') === nextSrc) return;
   standbyStill.src = nextSrc;
   standbyStill.alt = nextAlt;
@@ -310,11 +311,11 @@ function hideWorldLoadOverlay() {
 
 function syncDriveButtonLabel(sceneId) {
   if (sceneId === 'tai-hang') {
-    driveToggle.title = '在大坑街区自由驾驶';
-    driveToggle.setAttribute('aria-label', '开始驾驶');
+    driveToggle.title = 'Free drive in Tai Hang';
+    driveToggle.setAttribute('aria-label', 'Drive');
   } else {
-    driveToggle.title = '在斯帕赛道开始 F1 驾驶';
-    driveToggle.setAttribute('aria-label', '开始驾驶');
+    driveToggle.title = 'Race at Spa-Francorchamps';
+    driveToggle.setAttribute('aria-label', 'Drive');
   }
 }
 
@@ -326,7 +327,7 @@ async function switchWorldWithFeedback(id) {
   const delayId = needsDownload
     ? setTimeout(() => {
         showedOverlay = true;
-        showWorldLoadOverlay('正在加载斯帕 1:24 真实全赛道', 0.08);
+        showWorldLoadOverlay('Loading Spa-Francorchamps', 0.08);
       }, 140)
     : 0;
   try {
@@ -334,7 +335,7 @@ async function switchWorldWithFeedback(id) {
       onWorldProgress(ratio) {
         clearTimeout(delayId);
         showedOverlay = true;
-        showWorldLoadOverlay(`加载斯帕全赛道 ${Math.round(ratio * 100)}%`, ratio);
+        showWorldLoadOverlay(`Loading Spa-Francorchamps ${Math.round(ratio * 100)}%`, ratio);
       },
     });
     clearTimeout(delayId);
@@ -367,7 +368,7 @@ overviewToggle.addEventListener('click', () => {
   viewer.setOverview(overview);
   stage.classList.toggle('is-overview', overview);
   overviewToggle.setAttribute('aria-pressed', String(overview));
-  overviewToggle.title = overview ? '返回赛车近景' : '场景全景';
+  overviewToggle.title = overview ? 'Back to the car' : 'Explore scene';
 });
 
 document.getElementById('close').addEventListener('click', () => select(null));
@@ -437,11 +438,13 @@ const driveInput = {
   wheelPointerId: null,
   wheelStartX: 0,
   wheelStartAngle: 0,
-  touchWheelRange: 0,
   wheelSteer: 0,
   gasPointerId: null,
   brakePointerId: null,
 };
+let touchWheel = null;
+let displayedWheelAngle = 0;
+let wheelReturnTime = null;
 
 function syncDriveControls() {
   const mode = viewer?.getDriveMode();
@@ -455,28 +458,51 @@ function syncDriveControls() {
   viewer.setDriveInput({ steer, throttle, brake });
 }
 
-function steerFromTouch(x) {
-  const travel = x - driveInput.wheelStartX;
-  const amount = Math.min(1, Math.max(0, (Math.abs(travel) - 3) / (driveInput.touchWheelRange - 3)));
-  driveInput.wheelSteer = Math.sign(travel) * amount ** 1.22;
-  syncDriveControls();
+function renderSteeringWheel(angle) {
+  displayedWheelAngle = angle;
+  steeringWheelEl.style.transform = `rotate(${angle.toFixed(2)}deg)`;
 }
 
-// 交互式 F1 蝴蝶方向盘（同时支持手指左右滑与绕盘心旋拧，极度跟手）
-wheelPad.addEventListener('pointerdown', (event) => {
-  if (driveInput.wheelActive) return;
-  driveInput.wheelActive = true;
-  driveInput.wheelPointerId = event.pointerId;
-  wheelPad.setPointerCapture(event.pointerId);
-  if (event.pointerType === 'touch') {
-    const rect = wheelPad.getBoundingClientRect();
-    const offset = event.clientX - (rect.left + rect.width / 2);
-    driveInput.wheelStartX = event.clientX - offset * 0.56;
-    driveInput.touchWheelRange = Math.min(78, Math.max(52, rect.width * 0.50));
-    steerFromTouch(event.clientX);
+function updateSteeringWheel(steer) {
+  // The held wheel follows the finger while the car applies its own steering damping.
+  if (touchWheel) return;
+  const target = steer * MAX_WHEEL_ROTATION;
+  if (wheelReturnTime === null) {
+    renderSteeringWheel(target);
     return;
   }
+  const now = performance.now();
+  const angle = damp(displayedWheelAngle, target, 20, (now - wheelReturnTime) / 1000);
+  wheelReturnTime = Math.abs(angle - target) < 0.2 ? null : now;
+  renderSteeringWheel(wheelReturnTime === null ? target : angle);
+}
+
+function touchAngle(event, wheel) {
+  const dx = event.clientX - wheel.x;
+  const dy = event.clientY - wheel.y;
+  return Math.hypot(dx, dy) < wheel.deadZone ? null : Math.atan2(dy, dx);
+}
+
+// Touch steers by the angle swept around the wheel center. Mouse keeps its drag controls.
+wheelPad.addEventListener('pointerdown', (event) => {
+  if (driveInput.wheelActive || !viewer?.getDriveMode()) return;
+  driveInput.wheelActive = true;
+  driveInput.wheelPointerId = event.pointerId;
+  wheelReturnTime = null;
+  wheelPad.setPointerCapture(event.pointerId);
   const rect = steeringWheelEl.getBoundingClientRect();
+  if (event.pointerType === 'touch') {
+    touchWheel = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      deadZone: Math.max(8, steeringWheelEl.offsetWidth * 0.04),
+      fingerAngle: null,
+    };
+    touchWheel.fingerAngle = touchAngle(event, touchWheel);
+    driveInput.wheelSteer = displayedWheelAngle / MAX_WHEEL_ROTATION;
+    syncDriveControls();
+    return;
+  }
   driveInput.wheelStartX = event.clientX;
   driveInput.wheelStartAngle = Math.atan2(
     event.clientY - (rect.top + rect.height * 0.5),
@@ -491,8 +517,15 @@ wheelPad.addEventListener('pointerdown', (event) => {
 });
 wheelPad.addEventListener('pointermove', (event) => {
   if (!driveInput.wheelActive || event.pointerId !== driveInput.wheelPointerId) return;
-  if (event.pointerType === 'touch') {
-    steerFromTouch(event.clientX);
+  if (touchWheel) {
+    const angle = touchAngle(event, touchWheel);
+    if (angle !== null && touchWheel.fingerAngle !== null) {
+      const rotation = rotateSteeringWheel(displayedWheelAngle, touchWheel.fingerAngle, angle);
+      renderSteeringWheel(rotation);
+      driveInput.wheelSteer = rotation / MAX_WHEEL_ROTATION;
+      syncDriveControls();
+    }
+    touchWheel.fingerAngle = angle;
     return;
   }
   const rect = steeringWheelEl.getBoundingClientRect();
@@ -517,6 +550,8 @@ function releaseWheel(event) {
   driveInput.wheelActive = false;
   driveInput.wheelPointerId = null;
   driveInput.wheelSteer = 0;
+  if (touchWheel) wheelReturnTime = performance.now();
+  touchWheel = null;
   syncDriveControls();
 }
 wheelPad.addEventListener('pointerup', releaseWheel);
@@ -556,7 +591,7 @@ function formatLapTime(sec) {
 function syncCameraButton() {
   const isFpv = Boolean(viewer?.getFirstPerson?.());
   driveCameraBtn.setAttribute('aria-pressed', String(isFpv));
-  driveCameraBtn.textContent = isFpv ? '1P 车载' : '1P 视角';
+  driveCameraBtn.textContent = isFpv ? 'Chase' : 'Cockpit';
 }
 
 function toggleFirstPersonView() {
@@ -575,7 +610,7 @@ function renderLeaderboardRows(entries, source) {
   lbListEl.replaceChildren();
   const header = document.createElement('div');
   header.className = 'lb-row lb-row-head';
-  for (const title of ['排名', '车手', '单圈用时', '最高时速']) {
+  for (const title of ['Rank', 'Driver', 'Lap time', 'Top speed']) {
     const cell = document.createElement('span');
     cell.textContent = title;
     header.append(cell);
@@ -585,7 +620,7 @@ function renderLeaderboardRows(entries, source) {
   if (!entries.length) {
     const empty = document.createElement('p');
     empty.className = 'lb-empty';
-    empty.textContent = '暂无成绩，快来斯帕跑出首个纪录！';
+    empty.textContent = 'No times yet. Set the first lap record at Spa!';
     lbListEl.append(empty);
   } else {
     const currentKey = sanitizeDriverName(leaderboard.getSavedDriverName()).toLowerCase();
@@ -618,11 +653,11 @@ function renderLeaderboardRows(entries, source) {
   }
 
   if (source === 'cloud') {
-    lbFootnoteEl.textContent = '斯帕成绩跨设备实时同步 · 同名自动保留最快纪录';
+    lbFootnoteEl.textContent = 'Your fastest lap under each nickname syncs across devices.';
   } else if (source === 'local_setup_pending') {
-    lbFootnoteEl.textContent = '云端表待激活（在 Supabase SQL Editor 运行迁移脚本后全网互通）· 当前显示本机记录';
+    lbFootnoteEl.textContent = 'Cloud leaderboard unavailable. Showing times saved on this device.';
   } else {
-    lbFootnoteEl.textContent = '暂未连上云端服务器 · 当前显示本机记录';
+    lbFootnoteEl.textContent = 'Offline. Showing times saved on this device.';
   }
 }
 
@@ -630,7 +665,7 @@ async function refreshLeaderboard() {
   lbListEl.replaceChildren();
   const loadingEl = document.createElement('p');
   loadingEl.className = 'lb-empty';
-  loadingEl.textContent = '正在读取排行榜…';
+  loadingEl.textContent = 'Loading leaderboard…';
   lbListEl.append(loadingEl);
 
   const { entries, source } = await leaderboard.fetchLeaderboard(20);
@@ -655,7 +690,7 @@ function resetFinishSubmitStates() {
   spaFinishHandled = false;
   latestSpaMetrics = null;
   spaSubmitScoreBtn.disabled = false;
-  spaSubmitScoreBtn.textContent = '上传成绩';
+  spaSubmitScoreBtn.textContent = 'Submit time';
   setStatusMsg(spaSubmitStatus, '');
 }
 
@@ -663,14 +698,14 @@ async function handleScoreSubmit({ inputEl, buttonEl, statusEl, metrics }) {
   if (!metrics) return;
   const rawName = sanitizeDriverName(inputEl.value);
   if (!rawName) {
-    setStatusMsg(statusEl, '请先输入 1–20 个字的昵称', 'err');
+    setStatusMsg(statusEl, 'Enter a nickname of 1–20 characters.', 'err');
     inputEl.focus();
     return;
   }
   inputEl.value = rawName;
   buttonEl.disabled = true;
   const prevLabel = buttonEl.textContent;
-  buttonEl.textContent = '上传中…';
+  buttonEl.textContent = 'Submitting…';
   setStatusMsg(statusEl, '');
   try {
     const res = await leaderboard.submitScore({
@@ -679,22 +714,23 @@ async function handleScoreSubmit({ inputEl, buttonEl, statusEl, metrics }) {
       maxSpeedKmh: metrics.maxSpeedKmh,
       avgSpeedKmh: metrics.avgSpeedKmh,
     });
-    const scopeLabel = res.source === 'cloud' ? '全网' : '本机';
+    const scopeLabel = res.source === 'cloud' ? 'global' : 'local';
     const bestText = formatSpaTimeMs(res.best_time_ms);
     if (res.improved) {
-      setStatusMsg(statusEl, `已上${scopeLabel}斯帕榜第 ${res.rank} 名！`, 'ok');
+      setStatusMsg(statusEl, `Rank ${res.rank} on the ${scopeLabel} Spa leaderboard!`, 'ok');
     } else {
-      setStatusMsg(statusEl, `最佳纪录仍为 ${bestText}（第 ${res.rank} 名）`, 'ok');
+      setStatusMsg(statusEl, `Personal best: ${bestText} (rank ${res.rank})`, 'ok');
     }
-    buttonEl.textContent = '已上传';
+    buttonEl.textContent = 'Submitted';
   } catch (err) {
-    setStatusMsg(statusEl, err?.message || '上传失败，请稍后重试', 'err');
+    setStatusMsg(statusEl, err?.message || 'Could not submit your time. Try again.', 'err');
     buttonEl.disabled = false;
     buttonEl.textContent = prevLabel;
   }
 }
 
 function updateDriveTelemetry(data) {
+  updateSteeringWheel(data.steerAngle);
   if (data.mode === 'spa') {
     const showLights = data.phase === 'countdown';
     startLightsEl.classList.toggle('is-visible', showLights);
@@ -713,9 +749,6 @@ function updateDriveTelemetry(data) {
     hudTime.textContent = formatLapTime(data.lapTime);
     hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.progress)).toFixed(4)})`;
 
-    // 方向盘与实际转向角高帧率同步旋转
-    steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
-
     if (data.phase === 'finished') {
       const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
       if (!spaFinishHandled) {
@@ -730,7 +763,7 @@ function updateDriveTelemetry(data) {
         finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
         if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
         spaSubmitScoreBtn.disabled = false;
-        spaSubmitScoreBtn.textContent = '上传成绩';
+        spaSubmitScoreBtn.textContent = 'Submit time';
         setStatusMsg(spaSubmitStatus, '');
       }
       driveFinishEl.classList.add('is-visible');
@@ -756,7 +789,6 @@ function updateDriveTelemetry(data) {
     hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
     hudTimeLabel.textContent = data.streetName || 'TAI HANG';
     hudTime.textContent = formatLapTime(data.elapsed);
-    steeringWheelEl.style.transform = `rotate(${(data.steerAngle * 125).toFixed(1)}deg)`;
     driveFinishEl.classList.remove('is-visible');
     driveFinishEl.setAttribute('aria-hidden', 'true');
     return;
@@ -795,7 +827,11 @@ function exitDriveMode() {
   if (!viewer || !viewer.getDriveMode()) return;
   driveInput.keyLeft = driveInput.keyRight = driveInput.keyGas = driveInput.keyBrake = false;
   driveInput.touchGas = driveInput.touchBrake = driveInput.wheelActive = false;
+  driveInput.wheelPointerId = null;
   driveInput.wheelSteer = 0;
+  touchWheel = null;
+  wheelReturnTime = null;
+  renderSteeringWheel(0);
   pedalGas.classList.remove('is-pressed');
   pedalBrake.classList.remove('is-pressed');
   resetFinishSubmitStates();
@@ -952,7 +988,7 @@ function fallback(error) {
   assemblyToggle.hidden = false;
   stage.classList.remove('is-ready', 'is-overview', 'is-driving');
   stage.classList.add('is-fallback');
-  status.textContent = '3D 暂不可用，当前为 Blender 渲染图';
+  status.textContent = '3D is unavailable. Showing a rendered image.';
   status.classList.add('is-visible');
   canvas.setAttribute('aria-hidden', 'true');
   canvas.classList.remove('ready');
@@ -962,14 +998,14 @@ function fallback(error) {
 
 // ===== 启动主流程 =====
 async function start() {
-  setLoadProgress(0.08, '加载部件数据与渲染引擎');
+  setLoadProgress(0.08, 'Loading car parts and the 3D engine');
   const [{ createViewer }, response] = await Promise.all([
     import('./viewer.js'),
     fetch('./assets/parts.json'),
   ]);
   if (!response.ok) throw new Error(`Parts HTTP ${response.status}`);
   parts = await response.json();
-  if (!parts.every(({ id }) => Object.hasOwn(descriptions, id))) throw new Error('部件介绍不完整');
+  if (!parts.every(({ id }) => Object.hasOwn(descriptions, id))) throw new Error('Part descriptions are incomplete');
 
   const liveViewer = await createViewer(canvas, parts, {
     onProgress: ({ ratio, stage: stageText }) => setLoadProgress(ratio, stageText),
@@ -999,7 +1035,7 @@ async function start() {
     syncDriveButtonLabel(id);
   });
 
-  setLoadProgress(1, '准备就绪');
+  setLoadProgress(1, 'Ready');
   loadState.done = true;
   if (!loadState.raf) loadState.raf = requestAnimationFrame(tickLoader);
 

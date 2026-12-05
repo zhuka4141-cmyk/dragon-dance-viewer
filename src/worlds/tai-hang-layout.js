@@ -8,13 +8,13 @@ export const TAI_HANG_SCALE = 24;
 
 /** 真实米制街道轴对齐矩形（可行驶沥青路面并集，x0 < x1，z0 < z1）。 */
 export const STREETS = Object.freeze([
-  { id: 'school', name: '書館街 School Street', x0: -4.0, x1: 4.55, z0: -128, z1: 62 },
-  { id: 'firstLane', name: '第一巷 First Lane', x0: -62, x1: -4.0, z0: -4.4, z1: 1.25 },
-  { id: 'shepherd', name: '施弼街 Shepherd Street', x0: -70, x1: -62, z0: -128, z1: 62 },
-  { id: 'wunSha', name: '浣紗街 Wun Sha Street', x0: 52, x1: 64, z0: -128, z1: 62 },
-  { id: 'tungLoWan', name: '銅鑼灣道 Tung Lo Wan Road', x0: -70, x1: 64, z0: 46, z1: 62 },
-  { id: 'lily', name: '蓮花街 Lily Street', x0: -70, x1: 64, z0: -62, z1: -54 },
-  { id: 'king', name: '京街 King Street', x0: -70, x1: 64, z0: -128, z1: -118 },
+  { id: 'school', name: 'School Street', x0: -4.0, x1: 4.55, z0: -128, z1: 62 },
+  { id: 'firstLane', name: 'First Lane', x0: -62, x1: -4.0, z0: -4.4, z1: 1.25 },
+  { id: 'shepherd', name: 'Shepherd Street', x0: -70, x1: -62, z0: -128, z1: 62 },
+  { id: 'wunSha', name: 'Wun Sha Street', x0: 52, x1: 64, z0: -128, z1: 62 },
+  { id: 'tungLoWan', name: 'Tung Lo Wan Road', x0: -70, x1: 64, z0: 46, z1: 62 },
+  { id: 'lily', name: 'Lily Street', x0: -70, x1: 64, z0: -62, z1: -54 },
+  { id: 'king', name: 'King Street', x0: -70, x1: 64, z0: -128, z1: -118 },
 ]);
 
 /** 既有高精度写实核心区保留边界（不在此范围内重复生成新楼宇或新人行道）。 */

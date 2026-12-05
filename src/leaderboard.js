@@ -25,10 +25,10 @@ export function validateScorePayload({ timeMs, maxSpeedKmh, avgSpeedKmh = 0 }) {
   const cleanMaxSpeed = Number(maxSpeedKmh);
   const cleanAvgSpeed = Number(avgSpeedKmh);
   if (!Number.isFinite(cleanTime) || cleanTime < 15000 || cleanTime > 600000) {
-    throw new Error('斯帕单圈成绩异常（需 15 秒至 10 分钟）');
+    throw new Error('Lap time must be between 15 seconds and 10 minutes.');
   }
   if (!Number.isFinite(cleanMaxSpeed) || cleanMaxSpeed < 10 || cleanMaxSpeed > 2500) {
-    throw new Error('斯帕最高时速数据异常');
+    throw new Error('Top speed is out of range.');
   }
   return {
     timeMs: cleanTime,
@@ -182,7 +182,7 @@ export function createLeaderboardClient({
 
   async function submitScore({ driverName, timeMs, maxSpeedKmh, avgSpeedKmh = 0 }) {
     const cleanName = sanitizeDriverName(driverName);
-    if (!cleanName) throw new Error('请输入 1–20 个字的车手昵称');
+    if (!cleanName) throw new Error('Enter a driver nickname of 1–20 characters.');
     saveDriverName(cleanName);
     const clean = validateScorePayload({ timeMs, maxSpeedKmh, avgSpeedKmh });
 

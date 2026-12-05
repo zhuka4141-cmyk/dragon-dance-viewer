@@ -876,9 +876,10 @@ main.is-driving[data-drive="spa"] .spa-controls {
   user-select: none;
 }
 .steering-wheel {
+  --wheel-size: 158px;
   position: relative;
-  width: 158px;
-  height: 158px;
+  width: var(--wheel-size);
+  aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -1230,7 +1231,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .tool-button.icon-only { width: 40px; }
   #drive-toggle { min-width: 88px; padding: 0 11px; }
   #assembly-toggle { min-width: 80px; }
-  .steering-wheel { width: 132px; height: 132px; }
+  .steering-wheel { --wheel-size: 132px; }
   .pedal-brake { width: 68px; height: 90px; }
   .pedal-gas { width: 74px; height: 112px; }
   .drive-bar { gap: 8px 10px; padding: 8px 12px; }
@@ -1240,6 +1241,10 @@ main.is-driving[data-drive="spa"] .spa-controls {
 }
 
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
+  #loader { padding: 12px; }
+  .loader-content { gap: 12px; }
+  .loader-visual { width: min(390px, 76vw, 88vh); }
+  .loader-panel { padding: 12px 16px; }
   main.is-driving .scene-tools { visibility: hidden; }
 
   .drive-top {
@@ -1294,7 +1299,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
     bottom: max(8px, env(safe-area-inset-bottom));
     padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
   }
-  .steering-wheel { width: clamp(88px, 28vh, 112px); height: auto; aspect-ratio: 1; }
+  .steering-wheel { --wheel-size: clamp(108px, 39vh, 176px); }
   .wheel-gear { font-size: 14px; }
   .wheel-hint, .pedal-btn span { display: none; }
   .pedal-cluster { gap: 8px; }
@@ -1307,7 +1312,13 @@ main.is-driving[data-drive="spa"] .spa-controls {
 }
 
 @media (any-pointer: coarse) and (orientation: portrait) and (max-width: 720px) {
-  .steering-wheel { width: clamp(132px, 37vw, 160px); height: auto; aspect-ratio: 1; }
+  .steering-wheel { --wheel-size: clamp(132px, 37vw, 160px); }
+}
+
+@media (any-pointer: coarse) and (orientation: landscape) and (min-width: 800px) and (min-height: 480px) {
+  .steering-wheel { width: min(calc(2 * var(--wheel-size)), 44vw); }
+  .wheel-gear { font-size: 28px; }
+  .wheel-hint { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

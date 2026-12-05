@@ -4,8 +4,8 @@ import checkIcon from 'lucide/icons/check.svg?raw';
 const scenes = [
   {
     id: 'tai-hang',
-    name: '大坑书馆街',
-    label: '大坑街区 · 1:24 可驾驶',
+    name: 'Tai Hang · School Street',
+    label: 'Free drive · 1:24 scale',
     author: 'Lord Jaraxxus',
     source: 'https://commons.wikimedia.org/wiki/Special:Redirect/page/136962680',
     license: 'CC BY-SA 4.0',
@@ -13,9 +13,9 @@ const scenes = [
   },
   {
     id: 'spa',
-    name: '斯帕-弗朗科尔尚赛道',
-    label: 'F1 比利时大奖赛 · 1:24 全赛道',
-    credit: '真实比例 1:24 斯帕全赛道微缩模型（支持无上限极速 F1 单圈竞速）',
+    name: 'Spa-Francorchamps',
+    label: 'Belgian Grand Prix · 1:24 scale',
+    credit: 'Race a timed lap on the 1:24 scale Spa circuit.',
   },
 ];
 
@@ -43,11 +43,11 @@ export function initScenePicker(stage, setWorld, onSceneChange) {
     credit.replaceChildren();
     if (scene.source) {
       credit.append(
-        '参考照：',
+        'Reference photo by ',
         creditLink(scene.author, scene.source),
         ' · ',
         creditLink(scene.license, scene.licenseUrl),
-        ' · 缩略图已裁切',
+        ' · Thumbnail cropped',
       );
     } else {
       credit.textContent = scene.credit;
@@ -68,7 +68,7 @@ export function initScenePicker(stage, setWorld, onSceneChange) {
       return true;
     } catch {
       if (currentRequest === request) {
-        error.textContent = '场景加载失败，请重试。';
+        error.textContent = 'Could not load the scene. Try again.';
         error.classList.add('is-visible');
       }
       return false;

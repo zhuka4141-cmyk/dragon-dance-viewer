@@ -1,3 +1,4 @@
+import { createBrakeDrift } from './brake-drift.js';
 import { clampDt, damp } from './motion.js';
 
 export const SPA_SCALE = 24;
@@ -294,6 +295,7 @@ function computeGearAndRpm(speedKmh, throttle, reversing) {
  */
 export function createRaceEngine(track) {
   const input = { steer: 0, throttle: 0, brake: 0 };
+  const brakeDrift = createBrakeDrift(90);
   const state = {
     phase: 'countdown',
     countdownTimer: 0,
@@ -334,6 +336,7 @@ export function createRaceEngine(track) {
   };
 
   function reset() {
+    brakeDrift.reset();
     const start = track.sampleAt(0);
     state.phase = 'countdown';
     state.countdownTimer = 0;
@@ -377,6 +380,7 @@ export function createRaceEngine(track) {
     input.steer = Math.max(-1, Math.min(1, steer));
     input.throttle = Math.max(0, Math.min(1, throttle));
     input.brake = Math.max(0, Math.min(1, brake));
+    brakeDrift.setBrake(input.brake, state.phase === 'racing' ? state.vx * (3.6 * SPA_SCALE) : 0);
   }
 
   function step(rawDt) {
@@ -405,6 +409,7 @@ export function createRaceEngine(track) {
     const throttle = finished ? 0 : input.throttle;
     const brake = finished ? 0.55 : input.brake;
     const steerInput = finished ? 0 : input.steer;
+    const drift = finished ? 0 : brakeDrift.step(dt, state.vx * (3.6 * SPA_SCALE), steerInput);
 
     // 方向盘平滑阻尼 + 速度自适应转向比（高速时渐进收紧前轮转角保持稳定性）
     const rawSpeedNorm = Math.abs(state.vx) / REF_HIGH_SPEED_MPS;
@@ -501,14 +506,16 @@ export function createRaceEngine(track) {
           const alphaRear = -Math.atan2(state.vy + state.yawRate * LR, vSafe);
 
           const latGripBase = 1.65 * surfaceGrip;
-          const fyFront = pacejkaLateral(alphaFront, latGripBase, frontLoad);
-          const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04, rearLoad);
+          // 点刹漂移时两轴抓地都下降，让后轴比前轴更容易滑开。
+          const fyFront = pacejkaLateral(alphaFront, latGripBase * (1 - 0.35 * drift), frontLoad);
+          const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.62 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
           const yawTorque = -(fyFront * LF - fyRear * LR) * 32.0;
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio);
-          state.yawRate += (yawTorque + yawDamp) * h;
+          const driftYawTorque = -deltaRight * drift * 70;
+          state.yawRate += (yawTorque + yawDamp + driftYawTorque) * h;
           state.vy += (ay + state.vx * state.yawRate - state.vy * 1.6) * h;
 
           const maxVy = absVx * 0.42;
@@ -535,7 +542,7 @@ export function createRaceEngine(track) {
     // 侧滑与重刹烟雾/啸叫强度计算
     const slipRaw = Math.max(0, (maxSlip - 0.09) * 3.8) * Math.min(1, Math.abs(state.vx) / 0.8);
     const brakeLock = brake > 0.7 && state.vx > 1.2 && state.surface !== 'asphalt' ? 0.65 : 0;
-    state.slipIntensity = damp(state.slipIntensity, Math.min(1, Math.max(slipRaw, brakeLock)), 12, dt);
+    state.slipIntensity = damp(state.slipIntensity, Math.min(1, Math.max(slipRaw, brakeLock, drift * 0.62)), 12, dt);
 
     // 5. 贴合起伏斯帕海拔与柔性护栏边界
     const proj = track.project(state.x, state.z, projBefore.index);
