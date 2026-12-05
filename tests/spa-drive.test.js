@@ -30,9 +30,9 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('normal low-speed turn angle is 50% larger and the boost tapers out at high speed', () => {
+test('normal low-speed turn angle gains another 50% and the boost tapers out at high speed', () => {
   const track = makeOvalTrack();
-  for (const [speed, gain] of [[75, 1.995], [290, 1]]) {
+  for (const [speed, gain] of [[75, 1.995 * 1.5], [290, 1]]) {
     const engine = createRaceEngine(track);
     while (engine.state.phase === 'countdown') engine.step(0.05);
     engine.state.vx = speed / (3.6 * SPA_SCALE);
@@ -42,6 +42,20 @@ test('normal low-speed turn angle is 50% larger and the boost tapers out at high
     const baseTurn = 0.5 * 0.45 * (1 - 0.8 * (speed / REF_HIGH_SPEED_KMH) ** 0.72);
     assert.ok(Math.abs(frontSteerRad + baseTurn * gain) < 1e-9, `unexpected right turn at ${speed} km/h`);
   }
+});
+
+test('full steering lock turns the car more than a partial input at corner-entry speed', () => {
+  const track = makeOvalTrack(34);
+  const headings = [];
+  for (const steer of [0.36, 1]) {
+    const engine = createRaceEngine(track);
+    while (engine.state.phase === 'countdown') engine.step(0.05);
+    engine.state.vx = 75 / (3.6 * SPA_SCALE);
+    engine.setInput({ steer });
+    for (let step = 0; step < 42; step++) engine.step(1 / 120);
+    headings.push(engine.state.yaw);
+  }
+  assert.ok(headings[1] < headings[0] - 0.003, `expected more right turn at full lock, got ${headings}`);
 });
 
 test('race engine respects F1 countdown, has no hard top speed cap, and accelerates slower at higher speed', () => {

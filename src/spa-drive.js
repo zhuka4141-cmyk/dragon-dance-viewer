@@ -16,7 +16,10 @@ const GEAR_LIMITS_KMH = [0, 82, 132, 178, 222, 260, 294, 324, 360];
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
-const CORNER_STEER_BOOST = 0.995;
+const CORNER_STEER_BOOST = 1.9925;
+const PACEJKA_STIFFNESS = 8.2;
+const PACEJKA_SHAPE = 1.42;
+const PEAK_LATERAL_SLIP = Math.tan(Math.PI / (2 * PACEJKA_SHAPE)) / PACEJKA_STIFFNESS;
 
 function normalizeAngle(rad) {
   let a = rad;
@@ -27,10 +30,8 @@ function normalizeAngle(rad) {
 
 /** 简化 Pacejka 魔术公式：低侧滑角线性咬地，超极限柔和渐进饱和，手感真实可控。 */
 function pacejkaLateral(slipRad, grip, load) {
-  const B = 8.2;
-  const C = 1.42;
   const D = grip * load;
-  return D * Math.sin(C * Math.atan(B * slipRad));
+  return D * Math.sin(PACEJKA_SHAPE * Math.atan(PACEJKA_STIFFNESS * slipRad));
 }
 
 /** 从有序闭环 3D 采样点构建斯帕赛道样条查找表（支持 O(1) 局部投影与弧长插值）。 */
@@ -511,14 +512,17 @@ export function createRaceEngine(track) {
           const dirSign = Math.sign(state.vx);
           const alphaFront = deltaRight * dirSign - Math.atan2(state.vy - state.yawRate * LF, vSafe);
           const alphaRear = -Math.atan2(state.vy + state.yawRate * LR, vSafe);
+          // Ordinary steering holds peak front grip at large angles so full lock can still tighten the turn.
+          const peakFront = Math.max(-PEAK_LATERAL_SLIP, Math.min(PEAK_LATERAL_SLIP, alphaFront));
+          const frontSlip = alphaFront + (peakFront - alphaFront) * cornerResponse;
 
           const latGripBase = 1.65 * surfaceGrip;
           // 点刹漂移时两轴抓地都下降，让后轴比前轴更容易滑开。
-          const fyFront = pacejkaLateral(alphaFront, latGripBase * (1 - 0.69 * drift), frontLoad);
+          const fyFront = pacejkaLateral(frontSlip, latGripBase * (1 - 0.69 * drift), frontLoad);
           const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.72 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
-          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 0.65 * cornerResponse);
+          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 0.82 * cornerResponse);
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio - 1.8 * cornerResponse);
           const driftYawTorque = -deltaRight * drift * 58;
