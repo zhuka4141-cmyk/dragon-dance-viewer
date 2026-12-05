@@ -1,14 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createFireOutline } from './fire-outline.js';
 import { createCarPose } from './car-pose.js';
-import { createWorldLoader, getWorldEstimatedBytes } from './worlds.js';
+import { loadSpaWorld, SPA_ESTIMATED_BYTES } from './worlds.js';
 import { clampDt, damp, normalizeLoadProgress, stepSpring } from './motion.js';
 import { REF_HIGH_SPEED_KMH, createRaceEngine } from './spa-drive.js';
-import { createFreeDriveEngine } from './free-drive.js';
 import { clampTargetOutsideBuildings, resolveCameraPosition } from './camera-guard.js';
 import { createEngineAudio } from './engine-audio.js';
 import { createOutdoorEnvironment, createSkyDome } from './spa-enhance.js';
@@ -86,7 +84,8 @@ export async function createViewer(container, parts, events) {
   const reportProgress = (ratio, stage) => events.onProgress?.({ ratio, stage });
   reportProgress(0.05, 'Starting the 3D engine');
 
-  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+  const coarsePointer = window.matchMedia('(any-pointer: coarse)').matches;
+  const renderer = new THREE.WebGLRenderer({ antialias: !coarsePointer, powerPreference: 'high-performance' });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.006, 360);
   const defaultDirection = new THREE.Vector3(1.35, 0.49, 1.65).normalize();
@@ -105,7 +104,6 @@ export async function createViewer(container, parts, events) {
   renderer.domElement.setAttribute('aria-label', 'Interactive 3D model of the Dragon Dance race car');
 
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const loadWorld = createWorldLoader(loader);
   let model;
   let mappings;
   let helmetNode = null;
@@ -115,7 +113,7 @@ export async function createViewer(container, parts, events) {
       const p = normalizeLoadProgress(progress.loaded, progress.total, DRAGON_ESTIMATED_BYTES);
       reportProgress(0.08 + p * 0.7, 'Loading the race car');
     }));
-    reportProgress(0.8, 'Preparing car parts and lighting');
+    reportProgress(0.8, 'Preparing car parts');
     const nodes = new Map(model.children.map((node) => [node.name, node]));
     helmetNode = nodes.get('helmet') ?? null;
     mappings = parts.map(({ id, offset }) => {
@@ -123,11 +121,6 @@ export async function createViewer(container, parts, events) {
       if (!object) throw new Error(`Missing glTF part: ${id}`);
       return { id, object, home: object.position.clone(), travel: new THREE.Vector3(...offset) };
     });
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
-    scene.environment = pmrem.fromScene(room).texture;
-    room.dispose();
-    pmrem.dispose();
     reportProgress(0.86, 'Building the 3D scene');
   } catch (error) {
     controls.dispose();
@@ -136,8 +129,6 @@ export async function createViewer(container, parts, events) {
   }
 
   const carRig = new THREE.Group();
-  const indoorEnvironment = scene.environment;
-  let outdoorEnvironment;
   carRig.name = 'DragonDance Car Rig';
   carRig.add(model);
   scene.add(carRig);
@@ -204,7 +195,7 @@ export async function createViewer(container, parts, events) {
   }
 
   // 天空穹顶与三点自然光照系统（主阳 + 天地双色环境漫反射 + 冷色轮廓光）
-  const skyDome = createSkyDome();
+  const skyDome = createSkyDome({ fastClouds: coarsePointer });
   scene.add(skyDome.mesh);
 
   const hemi = new THREE.HemisphereLight(0xd8ecff, 0x5c5346, 0.72);
@@ -226,24 +217,14 @@ export async function createViewer(container, parts, events) {
   rim.position.set(-2, 1.4, -3);
   scene.add(rim);
 
-  const skyColor = new THREE.Color(0xb9cbd4);
-  const targetSkyColor = new THREE.Color(0xb9cbd4);
-  const targetSkyTop = new THREE.Color(0x628eb5);
-  const targetSkyHorizon = new THREE.Color(0xd4dfe6);
-  const targetSkyGround = new THREE.Color(0x525d64);
-  const targetHemiSky = new THREE.Color(0xd8ecff);
-  const targetHemiGround = new THREE.Color(0x6e5f4f);
-  const targetSunColor = new THREE.Color(0xfff0d7);
-  const targetLightPos = new THREE.Vector3(1, 3, 2);
-  const fogState = { near: 24, far: 76, targetNear: 24, targetFar: 76, targetClouds: 0.36 };
-  scene.background = skyColor;
-  scene.fog = new THREE.Fog(skyColor, fogState.near, fogState.far);
+  const targetLightPos = new THREE.Vector3();
+  scene.background = new THREE.Color();
+  scene.fog = new THREE.Fog();
 
   const tirePlume = createPlumeSystem(scene, { color: 0xd8dce0, size: 0.026, count: 60 });
   const audio = createEngineAudio();
 
   let world;
-  let worldRequest = 0;
   let overview = false;
   let lastClose = null;
   let isUserOrbiting = false;
@@ -257,7 +238,6 @@ export async function createViewer(container, parts, events) {
   let driveMode = null;
   let firstPerson = false;
   let spaEngine = null;
-  let streetEngine = null;
   let driveShadowPrimed = false;
   let prevLightsLit = 0;
   let prevDrivePhase = '';
@@ -406,83 +386,36 @@ export async function createViewer(container, parts, events) {
   let explodeTarget = 0;
   let explodeActive = false;
 
-  const worldFade = { value: 0, phase: 'idle', pending: null };
-
-  function applyWorldVisuals(loadedWorld, immediate) {
-    const cfg = loadedWorld.config;
-    targetSkyColor.set(cfg.sky);
-    targetSkyTop.set(cfg.skyTop ?? cfg.sky);
-    targetSkyHorizon.set(cfg.skyHorizon ?? cfg.sky);
-    targetSkyGround.set(cfg.skyGround ?? 0x454e56);
-    targetHemiSky.set(cfg.hemiSky ?? 0xd8ecff);
-    targetHemiGround.set(cfg.hemiGround ?? 0x5c5346);
-    targetSunColor.set(cfg.sunlight);
+  function applySpaLighting(cfg) {
+    const { uniforms } = skyDome;
+    scene.background.set(cfg.sky);
+    scene.fog.color.set(cfg.skyHorizon);
+    [scene.fog.near, scene.fog.far] = cfg.fog;
+    uniforms.topColor.value.set(cfg.skyTop);
+    uniforms.horizonColor.value.set(cfg.skyHorizon);
+    uniforms.groundColor.value.set(cfg.skyGround);
+    uniforms.sunColor.value.set(cfg.sunlight);
     targetLightPos.fromArray(cfg.light);
-    fogState.targetNear = cfg.fog[0];
-    fogState.targetFar = cfg.fog[1];
-    fogState.targetClouds = cfg.clouds ?? 0.35;
-    skyDome.uniforms.landscape.value = cfg.landscapeSky ? 1 : 0;
-    if (cfg.landscapeSky) outdoorEnvironment ??= createOutdoorEnvironment(cfg);
-    scene.environment = cfg.landscapeSky ? outdoorEnvironment : indoorEnvironment;
-    scene.environmentIntensity = cfg.landscapeSky ? 0.78 : 1;
-    key.intensity = cfg.sunlightStrength ?? 2.05;
-    hemi.intensity = cfg.ambientStrength ?? 0.72;
-    rim.intensity = cfg.rimStrength ?? 0.62;
-    renderer.toneMappingExposure = cfg.exposure ?? 1.06;
-    const shadowDistance = cfg.shadowDistance ?? 0.55;
-    const shadowSize = cfg.shadowDistance && !window.matchMedia('(any-pointer: coarse)').matches ? 1536 : 1024;
-    if (key.shadow.mapSize.x !== shadowSize) {
-      key.shadow.map?.dispose();
-      key.shadow.map = null;
-      key.shadow.mapSize.set(shadowSize, shadowSize);
-    }
-    Object.assign(key.shadow.camera, {
-      left: -shadowDistance, right: shadowDistance,
-      bottom: -shadowDistance, top: shadowDistance,
-    });
+    uniforms.sunDir.value.copy(targetLightPos).normalize();
+    uniforms.cloudIntensity.value = cfg.clouds;
+    scene.environment = createOutdoorEnvironment(cfg);
+    scene.environmentIntensity = 0.78;
+
+    hemi.color.set(cfg.hemiSky);
+    hemi.groundColor.set(cfg.hemiGround);
+    hemi.intensity = cfg.ambientStrength;
+    key.color.set(cfg.sunlight);
+    key.position.copy(targetLightPos);
+    key.intensity = cfg.sunlightStrength;
+    rim.intensity = cfg.rimStrength;
+    renderer.toneMappingExposure = cfg.exposure;
+    const shadowSize = coarsePointer ? 768 : 1536;
+    key.shadow.mapSize.set(shadowSize, shadowSize);
+    const distance = cfg.shadowDistance;
+    Object.assign(key.shadow.camera, { left: -distance, right: distance, bottom: -distance, top: distance });
     key.shadow.camera.updateProjectionMatrix();
-    key.shadow.normalBias = cfg.shadowDistance ? 0.002 : 0.0006;
-
-    if (immediate) {
-      skyColor.copy(targetSkyColor);
-      skyDome.uniforms.topColor.value.copy(targetSkyTop);
-      skyDome.uniforms.horizonColor.value.copy(targetSkyHorizon);
-      skyDome.uniforms.groundColor.value.copy(targetSkyGround);
-      skyDome.uniforms.sunColor.value.copy(targetSunColor);
-      skyDome.uniforms.sunDir.value.copy(targetLightPos).normalize();
-      skyDome.uniforms.cloudIntensity.value = fogState.targetClouds;
-      hemi.color.copy(targetHemiSky);
-      hemi.groundColor.copy(targetHemiGround);
-      scene.fog.color.copy(targetSkyHorizon);
-      scene.fog.near = fogState.near = fogState.targetNear;
-      scene.fog.far = fogState.far = fogState.targetFar;
-      key.color.copy(targetSunColor);
-      key.position.copy(targetLightPos);
-      key.target.position.set(0, 0, 0);
-      key.target.updateMatrixWorld();
-    }
-  }
-
-  function swapWorldGroup(nextWorld, immediate) {
-    const isFirstWorld = !world;
-    if (world) scene.remove(world.group);
-    world = nextWorld;
-    scene.add(world.group);
-    applyWorldVisuals(world, immediate);
+    key.shadow.normalBias = 0.002;
     renderer.shadowMap.needsUpdate = true;
-    if (!driveMode) {
-      if (overview) {
-        const view = computeOverviewView();
-        if (immediate) applyViewImmediate(view);
-        else startCameraFlight(view);
-      } else if (immediate) {
-        updateFraming(!isFirstWorld && !world?.config.closeDirection, true);
-      } else {
-        const closeView = computeCloseView(!world?.config.closeDirection);
-        startCameraFlight(closeView);
-      }
-    }
-    hoverDirty = true;
   }
 
   // 3D 表面锚点与整车 2D 投影包围框计算
@@ -650,91 +583,6 @@ export async function createViewer(container, parts, events) {
     return anyActive;
   }
 
-  function stepAtmosphere(dt) {
-    let active = false;
-    const colorAlpha = 1 - Math.exp(-6.5 * dt);
-
-    const lerpColor = (cur, target) => {
-      const d = Math.abs(cur.r - target.r) + Math.abs(cur.g - target.g) + Math.abs(cur.b - target.b);
-      if (d > 0.001) {
-        cur.lerp(target, colorAlpha);
-        active = true;
-      } else if (d > 0) {
-        cur.copy(target);
-      }
-    };
-
-    lerpColor(skyColor, targetSkyColor);
-    lerpColor(skyDome.uniforms.topColor.value, targetSkyTop);
-    lerpColor(skyDome.uniforms.horizonColor.value, targetSkyHorizon);
-    lerpColor(skyDome.uniforms.groundColor.value, targetSkyGround);
-    lerpColor(skyDome.uniforms.sunColor.value, targetSunColor);
-    lerpColor(hemi.color, targetHemiSky);
-    lerpColor(hemi.groundColor, targetHemiGround);
-    lerpColor(key.color, targetSunColor);
-    scene.fog.color.copy(skyDome.uniforms.horizonColor.value);
-
-    if (Math.abs(skyDome.uniforms.cloudIntensity.value - fogState.targetClouds) > 0.002) {
-      skyDome.uniforms.cloudIntensity.value = damp(skyDome.uniforms.cloudIntensity.value, fogState.targetClouds, 5, dt);
-      active = true;
-    }
-
-    if (!driveMode) {
-      if (key.position.distanceToSquared(targetLightPos) > 1e-4) {
-        key.position.lerp(targetLightPos, colorAlpha);
-        skyDome.uniforms.sunDir.value.copy(key.position).normalize();
-        renderer.shadowMap.needsUpdate = true;
-        active = true;
-      } else if (!key.position.equals(targetLightPos)) {
-        key.position.copy(targetLightPos);
-        skyDome.uniforms.sunDir.value.copy(key.position).normalize();
-        renderer.shadowMap.needsUpdate = true;
-      }
-      if (key.target.position.lengthSq() > 1e-6) {
-        key.target.position.set(0, 0, 0);
-        key.target.updateMatrixWorld();
-      }
-    }
-
-    if (Math.abs(fogState.near - fogState.targetNear) > 0.05 || Math.abs(fogState.far - fogState.targetFar) > 0.05) {
-      fogState.near = damp(fogState.near, fogState.targetNear, 6.5, dt);
-      fogState.far = damp(fogState.far, fogState.targetFar, 6.5, dt);
-      scene.fog.near = fogState.near;
-      scene.fog.far = fogState.far;
-      active = true;
-    } else {
-      fogState.near = scene.fog.near = fogState.targetNear;
-      fogState.far = scene.fog.far = fogState.targetFar;
-    }
-
-    return active;
-  }
-
-  function stepWorldFade(dt) {
-    if (worldFade.phase === 'idle') return false;
-    if (worldFade.phase === 'in') {
-      worldFade.value = Math.min(0.86, worldFade.value + dt * 5.2);
-      events.onWorldTransition?.(worldFade.value);
-      if (worldFade.value >= 0.85) {
-        if (worldFade.pending) {
-          swapWorldGroup(worldFade.pending, false);
-          worldFade.pending = null;
-        }
-        worldFade.phase = 'out';
-      }
-      return true;
-    }
-    worldFade.value = damp(worldFade.value, 0, 10, dt);
-    if (worldFade.value <= 0.008) {
-      worldFade.value = 0;
-      worldFade.phase = 'idle';
-      events.onWorldTransition?.(0);
-      return false;
-    }
-    events.onWorldTransition?.(worldFade.value);
-    return true;
-  }
-
   function stepOverviewRoam(dt) {
     if (!overview || driveMode) {
       roamVel.set(0, 0, 0);
@@ -778,7 +626,7 @@ export async function createViewer(container, parts, events) {
 
   // 使用预烘焙 O(1) 真实柏油高度与横坡表贴地，耗时 <0.002ms，彻底消除 27.9 万面 CPU Raycast 卡顿！
   const surfaceState = { y: 0, bankRoll: 0, initialized: false };
-  let shadowFrameToggle = 0;
+  let shadowElapsed = 0;
 
   function stepSpaDrive(dt) {
     if (!spaEngine) return false;
@@ -855,8 +703,11 @@ export async function createViewer(container, parts, events) {
       tirePlume.step(dt, 0.42);
     }
 
-    // 静止时不重复刷新阴影贴图；高速行驶时隔帧轻刷以保持满帧丝滑
-    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
+    // Update shadows on their own cadence so a faster display doesn't add more shadow passes.
+    const shadowInterval = coarsePointer ? 1 / 24 : 1 / 30;
+    shadowElapsed += dt;
+    if (!driveShadowPrimed || (st.speedKmh > 0.2 && shadowElapsed >= shadowInterval)) {
+      shadowElapsed = shadowElapsed % shadowInterval;
       driveShadowPrimed = true;
       // Keep the preview and several metres of road under the moving shadow camera.
       const shadowX = st.x + sinY * 1.4;
@@ -912,7 +763,6 @@ export async function createViewer(container, parts, events) {
     }
 
     events.onDriveTelemetry?.({
-      mode: 'spa',
       phase: st.phase,
       lightsLit: st.lightsLit,
       speedKmh: st.speedKmh,
@@ -921,109 +771,10 @@ export async function createViewer(container, parts, events) {
       lapTime: st.lapTime,
       progress: st.progress,
       maxSpeedKmh: st.maxSpeedKmh,
-      surface: st.surface,
       steerAngle: st.steerAngle,
-    });
-    return true;
-  }
-
-  function stepStreetDrive(dt) {
-    if (!streetEngine) return false;
-    const st = streetEngine.step(dt);
-
-    audio.updateEngine({
-      rpm: st.rpm,
-      throttle: st.speedKmh > 12 ? 0.8 : 0.25,
-      surface: st.surface,
-      speedKmh: st.speedKmh,
-      shiftFlash: st.shiftFlash,
-      downshiftBlip: st.downshiftBlip,
-      slipIntensity: st.slipIntensity,
-    });
-
-    carRig.position.set(st.x, st.heave, st.z);
-    carRig.rotation.order = 'YXZ';
-    carRig.rotation.set(st.pitch, st.yaw, st.roll);
-    applyWheelTransform(st.wheelSpin, st.frontSteerRad);
-
-    const sinY = Math.sin(st.yaw);
-    const cosY = Math.cos(st.yaw);
-    if (st.slipIntensity > 0.22 && st.speedKmh > 12) {
-      for (const side of [-0.036, 0.036]) {
-        const wx = st.x - sinY * 0.068 - cosY * side;
-        const wz = st.z - cosY * 0.068 + sinY * side;
-        tirePlume.emit(
-          wx,
-          0.012,
-          wz,
-          -sinY * 0.22 + (Math.random() - 0.5) * 0.1,
-          0.07 + Math.random() * 0.06,
-          -cosY * 0.22 + (Math.random() - 0.5) * 0.1,
-          0.3 + Math.random() * 0.15,
-        );
-      }
-      tirePlume.step(dt, 0.42, 0xe4e8ec);
-    } else {
-      tirePlume.step(dt, 0.42);
-    }
-
-    if (!driveShadowPrimed || (st.speedKmh > 0.2 && (shadowFrameToggle++ & 1) === 0)) {
-      driveShadowPrimed = true;
-      key.target.position.set(st.x, 0, st.z);
-      key.target.updateMatrixWorld();
-      key.position.set(st.x + targetLightPos.x, targetLightPos.y, st.z + targetLightPos.z);
-      renderer.shadowMap.needsUpdate = true;
-    }
-
-    const speedRatio = Math.min(1, st.speedKmh / 160);
-
-    if (firstPerson) {
-      carRig.updateMatrixWorld(true);
-      fpvEye.set(0, 0.0345, 0.018).applyMatrix4(carRig.matrixWorld);
-      fpvTarget.set(-st.steerAngle * 0.04, 0.032, 0.75).applyMatrix4(carRig.matrixWorld);
-      fpvUp.set(0, 1, 0).applyQuaternion(carRig.quaternion);
-
-      camera.position.copy(fpvEye);
-      controls.target.copy(fpvTarget);
-      camera.up.copy(fpvUp);
-      camera.fov = damp(camera.fov, 60 + speedRatio * 14, 9, dt);
-      camera.near = 0.004;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    } else {
-      const backDist = 0.40 + speedRatio * 0.08;
-      const height = 0.15;
-
-      driveCamPos.set(
-        st.x - sinY * backDist - cosY * st.steerAngle * 0.045,
-        height,
-        st.z - cosY * backDist + sinY * st.steerAngle * 0.045,
-      );
-      driveCamTarget.set(
-        st.x + sinY * (0.28 + speedRatio * 0.24) - cosY * st.steerAngle * 0.03,
-        0.052,
-        st.z + cosY * (0.28 + speedRatio * 0.24) + sinY * st.steerAngle * 0.03,
-      );
-
-      if (camera.position.distanceToSquared(driveCamPos) < 1e-8) camera.position.copy(driveCamPos);
-      else camera.position.lerp(driveCamPos, 1 - Math.exp(-12 * dt));
-      if (controls.target.distanceToSquared(driveCamTarget) < 1e-8) controls.target.copy(driveCamTarget);
-      else controls.target.lerp(driveCamTarget, 1 - Math.exp(-15 * dt));
-      camera.up.set(0, 1, 0);
-      camera.fov = damp(camera.fov, 46 + speedRatio * 10, 7, dt);
-      camera.near = 0.01;
-      camera.updateProjectionMatrix();
-      camera.lookAt(controls.target);
-    }
-
-    events.onDriveTelemetry?.({
-      mode: 'street',
-      speedKmh: st.speedKmh,
-      gear: st.gear,
-      rpm: st.rpm,
-      steerAngle: st.steerAngle,
-      elapsed: st.elapsed,
-      streetName: st.streetName,
+      x: st.x,
+      z: st.z,
+      yaw: st.yaw,
     });
     return true;
   }
@@ -1105,7 +856,8 @@ export async function createViewer(container, parts, events) {
   function tick(now) {
     frame = 0;
     if (lost || !world || container.hidden) return;
-    const dt = lastNow ? clampDt((now - lastNow) / 1000) : 1 / 60;
+    const frameMs = lastNow ? now - lastNow : 0;
+    const dt = frameMs ? clampDt(frameMs / 1000) : 1 / 60;
     lastNow = now;
 
     // 让天空球随相机平移，永不穿出天空边界，并缓慢飘云
@@ -1145,13 +897,10 @@ export async function createViewer(container, parts, events) {
     }
 
     if (stepPartFade(dt)) keepGoing = true;
-    if (stepAtmosphere(dt)) keepGoing = true;
-    if (stepWorldFade(dt)) keepGoing = true;
 
-    if (driveMode === 'spa') {
+    if (driveMode) {
+      adaptRenderBudget(frameMs);
       if (stepSpaDrive(dt)) keepGoing = true;
-    } else if (driveMode === 'street') {
-      if (stepStreetDrive(dt)) keepGoing = true;
     } else if (stepCamera(dt)) {
       keepGoing = true;
     }
@@ -1205,10 +954,48 @@ export async function createViewer(container, parts, events) {
   container.append(renderer.domElement);
   controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
 
+  let driveRenderScale = 1;
+  let measuredFrameTime = 0;
+  let measuredFrameCount = 0;
+  let highRefreshFrames = 0;
+
+  function updateRenderResolution() {
+    const { clientWidth: width, clientHeight: height } = container;
+    if (!width || !height) return;
+    const nativeRatio = window.devicePixelRatio || 1;
+    const maxDrivingPixels = coarsePointer ? 950_000 : 2_100_000;
+    const driveRatio = Math.min(nativeRatio, coarsePointer ? 1 : 1.5, Math.sqrt(maxDrivingPixels / (width * height)));
+    const ratio = driveMode ? driveRatio * driveRenderScale : Math.min(nativeRatio, coarsePointer ? 1.25 : 2);
+    if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+  }
+
+  function resetRenderBudget() {
+    driveRenderScale = 1;
+    measuredFrameTime = 0;
+    measuredFrameCount = 0;
+    highRefreshFrames = 0;
+    updateRenderResolution();
+  }
+
+  function adaptRenderBudget(frameMs) {
+    if (driveRenderScale <= 0.60 || frameMs < 4 || document.hidden) return;
+    measuredFrameTime += Math.min(frameMs, 250);
+    measuredFrameCount++;
+    if (frameMs < 12) highRefreshFrames++;
+    if (measuredFrameTime < 800) return;
+    const budgetMs = highRefreshFrames >= 8 ? 10.5 : 19.5;
+    if (measuredFrameTime / measuredFrameCount > budgetMs) {
+      driveRenderScale = Math.max(0.60, driveRenderScale - 0.12);
+      updateRenderResolution();
+    }
+    measuredFrameTime = 0;
+    measuredFrameCount = 0;
+  }
+
   function resize() {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    updateRenderResolution();
     renderer.setSize(width, height, false);
     fire.resize(width, height);
     const wasPortrait = camera.aspect < 0.9;
@@ -1271,6 +1058,7 @@ export async function createViewer(container, parts, events) {
   function resetCarRig() {
     surfaceState.initialized = false;
     driveShadowPrimed = false;
+    shadowElapsed = 0;
     carRig.position.set(0, 0, 0);
     carRig.rotation.set(0, 0, 0);
     applyWheelTransform(0, 0);
@@ -1284,39 +1072,23 @@ export async function createViewer(container, parts, events) {
   }
 
   return {
-    getWorldId() {
-      return world?.id ?? null;
-    },
     getDriveMode() {
       return driveMode;
     },
-    async setWorld(id, { immediate = false, onWorldProgress } = {}) {
-      const request = ++worldRequest;
-      if (world?.id === id) return true;
-      const estimated = getWorldEstimatedBytes(id);
-      const isInitial = !world || immediate;
-      const loaded = await loadWorld(id, (progress) => {
-        const ratio = normalizeLoadProgress(progress.loaded, progress.total, estimated || 2_000_000);
-        if (isInitial) {
-          reportProgress(0.86 + ratio * 0.1, 'Building the 3D scene');
-        } else {
-          onWorldProgress?.(ratio);
-        }
+    async loadCircuit() {
+      world = await loadSpaWorld((progress) => {
+        const ratio = normalizeLoadProgress(progress.loaded, progress.total, SPA_ESTIMATED_BYTES);
+        reportProgress(0.86 + ratio * 0.1, 'Loading Spa-Francorchamps');
       });
-      if (request !== worldRequest || lost) return false;
-      const nextWorld = { id, ...loaded };
-      if (isInitial) {
-        swapWorldGroup(nextWorld, true);
-        reportProgress(0.98, 'Rendering the first frame');
-        renderer.render(scene, camera);
-        reportProgress(1, 'Ready');
-        invalidate();
-        return true;
-      }
-      worldFade.pending = nextWorld;
-      worldFade.phase = 'in';
+      if (lost) throw new Error('WebGL context lost while loading Spa');
+      scene.add(world.group);
+      applySpaLighting(world.config);
+      updateFraming(false, true);
+      hoverDirty = true;
+      reportProgress(0.98, 'Rendering Spa-Francorchamps');
+      renderer.render(scene, camera);
       invalidate();
-      return true;
+      return world.track;
     },
     setOverview(next, { immediate = false } = {}) {
       if (!world || overview === next || driveMode) return;
@@ -1399,8 +1171,8 @@ export async function createViewer(container, parts, events) {
       }
       invalidate();
     },
-    startDrive(mode) {
-      if (!world) return false;
+    startDrive() {
+      if (!world?.track || driveMode) return false;
       driveSavedOverview = overview;
       driveSavedExplode = explodeTarget;
       overview = false;
@@ -1427,63 +1199,36 @@ export async function createViewer(container, parts, events) {
       prevLightsLit = 0;
       prevDrivePhase = '';
 
-      if (mode === 'spa') {
-        if (!world.track) return false;
-        driveMode = 'spa';
-        spaEngine = createRaceEngine(world.track);
-        streetEngine = null;
-        syncHelmetVisibility();
-        // 驾驶期隐藏 88 个地图铭牌省 Draw Call，并限制 DPR<=1.5 保满帧丝滑
-        if (world.legendGroup) world.legendGroup.visible = false;
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-        audio.startEngine();
-        invalidate();
-        return true;
-      }
-
-      if (mode === 'street') {
-        if (!world.drive) return false;
-        driveMode = 'street';
-        spaEngine = null;
-        streetEngine = createFreeDriveEngine(world.drive);
-        syncHelmetVisibility();
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-        audio.startEngine();
-        invalidate();
-        return true;
-      }
-      return false;
+      driveMode = 'spa';
+      spaEngine = createRaceEngine(world.track);
+      syncHelmetVisibility();
+      resetRenderBudget();
+      audio.startEngine();
+      invalidate();
+      return true;
     },
     setDriveInput(input) {
       spaEngine?.setInput(input);
-      streetEngine?.setInput(input);
     },
     restartDrive() {
-      if (!driveMode) return;
+      if (!spaEngine) return;
       prevLightsLit = 0;
       prevDrivePhase = '';
       resetCarRig();
-      if (driveMode === 'spa' && spaEngine) {
-        spaEngine.reset();
-        audio.startEngine();
-      } else if (driveMode === 'street' && streetEngine) {
-        streetEngine.reset();
-        audio.startEngine();
-      }
+      spaEngine.reset();
+      audio.startEngine();
       invalidate();
     },
     stopDrive() {
       if (!driveMode) return;
       driveMode = null;
       spaEngine = null;
-      streetEngine = null;
       syncHelmetVisibility();
       audio.stopEngine();
       camera.up.set(0, 1, 0);
       camera.near = 0.01;
       camera.updateProjectionMatrix();
-      if (world?.legendGroup) world.legendGroup.visible = true;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      updateRenderResolution();
       resetCarRig();
       controls.enabled = true;
       explodeTarget = driveSavedExplode;

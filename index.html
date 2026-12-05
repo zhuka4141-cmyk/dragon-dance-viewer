@@ -7,23 +7,15 @@
   <title>Dragon Dance Racing | 3D Viewer</title>
 </head>
 <body>
-  <main id="stage" aria-label="Dragon Dance Racing interactive 3D viewer" data-scene="tai-hang">
+  <main id="stage" aria-label="Dragon Dance Racing at Spa-Francorchamps" data-scene="spa">
     <!-- 无 WebGL 静态渲染回退舞台（交叉淡入淡出） -->
     <div id="still-stage" aria-hidden="true">
-      <img id="still" class="still-frame is-active" src="./assets/exploded-transparent.webp" alt="Exploded render of the Dragon Dance race car">
+      <img id="still" class="still-frame is-active" src="./assets/assembly-transparent.webp" alt="Assembled render of the Dragon Dance race car">
       <img id="still-next" class="still-frame" alt="">
     </div>
 
     <!-- 主 WebGL 画布容器 -->
     <div id="canvas" aria-hidden="true"></div>
-
-    <!-- 3D Scenes切换柔焦雾化过渡膜 -->
-    <div id="scene-transition" aria-hidden="true">
-      <div id="scene-load-pill" class="scene-load-pill" aria-live="polite">
-        <span id="scene-load-label">Switching scenes</span>
-        <span class="scene-load-track"><span id="scene-load-fill"></span></span>
-      </div>
-    </div>
 
     <!-- 全新液态玻璃加载界面与真实进度条 -->
     <div id="loader" role="status" aria-live="polite" aria-label="Loading the 3D viewer">
@@ -52,7 +44,7 @@
         <span class="btn-icon" aria-hidden="true"></span>
         <span>Drive</span>
       </button>
-      <button id="assembly-toggle" class="tool-button" type="button" hidden aria-pressed="true">
+      <button id="assembly-toggle" class="tool-button is-alt" type="button" hidden aria-pressed="false">
         <span class="btn-text-swap">
           <span class="swap-a">Assemble</span>
           <span class="swap-b">Explode</span>
@@ -65,16 +57,7 @@
           <span class="icon-b" aria-hidden="true"></span>
         </span>
       </button>
-      <button id="scene-toggle" class="tool-button icon-only" type="button" popovertarget="scene-picker" aria-label="Switch scene" title="Switch scene" hidden></button>
     </div>
-
-    <!-- 场景选择弹窗 -->
-    <section id="scene-picker" popover aria-labelledby="scene-title">
-      <h2 id="scene-title">3D Scenes</h2>
-      <div id="scene-options" role="group" aria-label="Choose a 3D scene"></div>
-      <p id="scene-error" role="status" aria-live="polite"></p>
-      <p id="scene-credit"></p>
-    </section>
 
     <p id="viewer-status" role="status" aria-live="polite"></p>
 
@@ -143,6 +126,12 @@
       </div>
 
       <!-- 斯帕 F1 驾驶：左下交互式方向盘 + 右下油门刹车踏板 -->
+      <svg id="race-minimap" class="race-minimap" viewBox="0 0 160 160" role="img" aria-label="Spa circuit map with your current position and heading">
+        <path id="map-route-outline" class="map-route-outline" />
+        <path id="map-route" class="map-route" />
+        <path id="map-start" class="map-start" />
+        <path id="map-car" class="map-car" d="M0 -10 L6.5 7 L0 4 L-6.5 7 Z" />
+      </svg>
       <div id="spa-controls" class="spa-controls">
         <div id="wheel-pad" class="wheel-pad" aria-label="Steering wheel">
           <div id="steering-wheel" class="steering-wheel">

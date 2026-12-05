@@ -1185,6 +1185,22 @@ function createInstanced(group, name, geometry, material, items, { castShadow = 
   return mesh;
 }
 
+function buildForestBatches(group, name, geometry, material, items, options) {
+  const cells = new Map();
+  const cellSize = 14;
+  for (const item of items) {
+    const key = `${Math.floor(item.x / cellSize)},${Math.floor(item.z / cellSize)}`;
+    let batch = cells.get(key);
+    if (!batch) {
+      batch = [];
+      cells.set(key, batch);
+    }
+    batch.push(item);
+  }
+  // Three.js culls each bounded batch for both the race camera and the shadow camera.
+  for (const batch of cells.values()) createInstanced(group, name, geometry, material, batch, options);
+}
+
 function buildVerges(group, curveData, pitRange, queryTerrainHeight) {
   const plants = createBuffers();
   const random = createRng(68021);
@@ -2133,16 +2149,16 @@ function buildForest(group, data, curveData, exclusions, queryTerrainHeight) {
     envMapIntensity: 0.55,
   });
 
-  createInstanced(group, 'Ardennes spruce forest', spruceGeo, treeMat, spruces, {
+  buildForestBatches(group, 'Ardennes spruce forest', spruceGeo, treeMat, spruces, {
     castShadow: false,
     receiveShadow: false,
   });
-  createInstanced(group, 'Ardennes broadleaf woodland', broadGeo, treeMat, broadleafs, {
+  buildForestBatches(group, 'Ardennes broadleaf woodland', broadGeo, treeMat, broadleafs, {
     castShadow: false,
     receiveShadow: false,
   });
-  createInstanced(group, 'Ardennes spruce forest edge', spruceGeo, treeMat, edgeSpruces, { castShadow: true });
-  createInstanced(group, 'Ardennes broadleaf woodland edge', broadGeo, treeMat, edgeBroadleafs, { castShadow: true });
+  buildForestBatches(group, 'Ardennes spruce forest edge', spruceGeo, treeMat, edgeSpruces, { castShadow: true });
+  buildForestBatches(group, 'Ardennes broadleaf woodland edge', broadGeo, treeMat, edgeBroadleafs, { castShadow: true });
 
   return spruces.length + broadleafs.length + edgeSpruces.length + edgeBroadleafs.length;
 }

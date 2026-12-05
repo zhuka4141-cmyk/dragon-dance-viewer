@@ -15,6 +15,7 @@ const LR = 0.075;
 const GEAR_LIMITS_KMH = [0, 82, 132, 178, 222, 260, 294, 324, 360];
 const COUNTDOWN_STEP_SEC = 0.55;
 const COUNTDOWN_HOLD_SEC = 0.45;
+const MAX_FRONT_WHEEL_ANGLE = 0.45;
 
 function normalizeAngle(rad) {
   let a = rad;
@@ -401,7 +402,7 @@ export function createRaceEngine(track) {
       const targetRpm = 5200 + input.throttle * 6200;
       state.rpm = damp(state.rpm, targetRpm, 11, dt);
       state.steerAngle = damp(state.steerAngle, input.steer, 14, dt);
-      state.frontSteerRad = -state.steerAngle * 0.42;
+      state.frontSteerRad = -state.steerAngle * MAX_FRONT_WHEEL_ANGLE;
       return state;
     }
 
@@ -414,11 +415,12 @@ export function createRaceEngine(track) {
     // 方向盘平滑阻尼 + 速度自适应转向比（高速时渐进收紧前轮转角保持稳定性）
     const rawSpeedNorm = Math.abs(state.vx) / REF_HIGH_SPEED_MPS;
     const speedRatio = Math.min(1, rawSpeedNorm);
-    const steerSpeed = Math.abs(steerInput) > Math.abs(state.steerAngle) ? 13 : 17;
+    const buildingSteer = steerInput * state.steerAngle >= 0 && Math.abs(steerInput) > Math.abs(state.steerAngle);
+    const steerSpeed = buildingSteer ? 13 - 5 * drift : 17;
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
-    const maxWheelSteerRad = Math.max(0.055, 0.42 * (1 - 0.8 * Math.pow(speedRatio, 0.72)));
+    const maxWheelSteerRad = Math.max(0.055, MAX_FRONT_WHEEL_ANGLE * (1 - 0.8 * Math.pow(speedRatio, 0.72)));
     // 右转 steerAngle > 0 -> 轮胎顺时针转（Three.js Y 轴 rotation.y 为负值）
-    const deltaRight = state.steerAngle * maxWheelSteerRad;
+    const deltaRight = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift);
     state.frontSteerRad = -deltaRight;
 
     const absLat = Math.abs(state.lateral);
@@ -507,14 +509,14 @@ export function createRaceEngine(track) {
 
           const latGripBase = 1.65 * surfaceGrip;
           // 点刹漂移时两轴抓地都下降，让后轴比前轴更容易滑开。
-          const fyFront = pacejkaLateral(alphaFront, latGripBase * (1 - 0.35 * drift), frontLoad);
-          const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.62 * drift), rearLoad);
+          const fyFront = pacejkaLateral(alphaFront, latGripBase * (1 - 0.69 * drift), frontLoad);
+          const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.72 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
           const yawTorque = -(fyFront * LF - fyRear * LR) * 32.0;
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio);
-          const driftYawTorque = -deltaRight * drift * 70;
+          const driftYawTorque = -deltaRight * drift * 58;
           state.yawRate += (yawTorque + yawDamp + driftYawTorque) * h;
           state.vy += (ay + state.vx * state.yawRate - state.vy * 1.6) * h;
 

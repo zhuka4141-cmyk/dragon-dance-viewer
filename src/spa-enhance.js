@@ -69,7 +69,7 @@ export function createOutdoorEnvironment({ skyTop, skyHorizon, skyGround, sunlig
 }
 
 /** 创建可按场景动态渐变的高性能大气散射天空穹顶（含太阳光晕与柔和流云）。 */
-export function createSkyDome() {
+export function createSkyDome({ fastClouds = false } = {}) {
   const uniforms = {
     topColor: { value: new THREE.Color(0x5282b8) },
     horizonColor: { value: new THREE.Color(0xc8dae6) },
@@ -77,12 +77,12 @@ export function createSkyDome() {
     sunDir: { value: new THREE.Vector3(-0.4, 0.72, 0.38).normalize() },
     sunColor: { value: new THREE.Color(0xfff1d2) },
     cloudIntensity: { value: 0.45 },
-    landscape: { value: 0 },
     time: { value: 0 },
   };
 
   const material = new THREE.ShaderMaterial({
     uniforms,
+    defines: fastClouds ? { FAST_CLOUDS: 1 } : {},
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
@@ -90,7 +90,8 @@ export function createSkyDome() {
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = clip.xyww;
       }
     `,
     fragmentShader: `
@@ -100,7 +101,6 @@ export function createSkyDome() {
       uniform vec3 sunDir;
       uniform vec3 sunColor;
       uniform float cloudIntensity;
-      uniform float landscape;
       uniform float time;
       varying vec3 vDir;
 
@@ -130,46 +130,36 @@ export function createSkyDome() {
       void main() {
         vec3 dir = normalize(vDir);
         float h = dir.y;
-        vec3 sky = h >= 0.0
-          ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55))
-          : mix(horizonColor, groundColor, pow(clamp(-h, 0.0, 1.0), 0.45));
-
         float sunAmt = max(dot(dir, normalize(sunDir)), 0.0);
-        if (landscape > 0.5) {
-          vec3 day = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.52));
-          float horizon = exp(-max(0.0, h) * 6.0);
-          day += sunColor * pow(sunAmt, 12.0) * (0.07 + horizon * 0.12);
+        vec3 day = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.52));
+        float horizon = exp(-max(0.0, h) * 6.0);
+        day += sunColor * pow(sunAmt, 12.0) * (0.07 + horizon * 0.12);
+        float cover = 0.0;
+        if (h > 0.003) {
           vec2 wind = vec2(time * 0.012, time * 0.004);
           vec2 uv = dir.xz / (max(0.0, h) + 0.19) * 2.45 + wind;
           float shape = cloudField(uv);
-          float cover = smoothstep(0.485, 0.645, shape) * smoothstep(0.003, 0.115, h) * cloudIntensity;
-          float lightEdge = clamp((shape - cloudField(uv + sunDir.xz * 0.14)) * 4.5 + 0.67, 0.24, 1.0);
+          cover = smoothstep(0.485, 0.645, shape) * smoothstep(0.003, 0.115, h) * cloudIntensity;
+          #ifdef FAST_CLOUDS
+            float lightEdge = smoothstep(0.42, 0.69, shape);
+          #else
+            float lightEdge = clamp((shape - cloudField(uv + sunDir.xz * 0.14)) * 4.5 + 0.67, 0.24, 1.0);
+          #endif
           vec3 shade = mix(vec3(0.40, 0.49, 0.62), vec3(1.22, 1.17, 1.09), lightEdge);
           day = mix(day, shade + sunColor * pow(sunAmt, 14.0) * 0.2, cover);
-          day += sunColor * (pow(sunAmt, 95.0) * 0.38 + smoothstep(0.9989, 0.9997, sunAmt) * 3.6) * (1.0 - cover * 0.85);
-          day = mix(mix(groundColor, horizonColor, exp(min(0.0, h) * 10.0)), day, smoothstep(-0.05, 0.015, h));
-          gl_FragColor = vec4(day, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          return;
         }
-        sky += sunColor * (pow(sunAmt, 8.0) * 0.14 + pow(sunAmt, 96.0) * 0.5 + smoothstep(0.9992, 0.99985, sunAmt) * 1.0);
-
-        if (h > 0.02 && cloudIntensity > 0.01) {
-          vec2 uv = dir.xz / (h + 0.18) * 1.45 + vec2(time * 0.003, time * 0.0014);
-          float c = noise(uv) * 0.65 + noise(uv * 2.15 + 3.7) * 0.35;
-          float cloud = smoothstep(0.55, 0.84, c) * smoothstep(0.02, 0.24, h) * cloudIntensity;
-          vec3 cloudCol = mix(vec3(0.93, 0.96, 0.99), sunColor, pow(sunAmt, 3.0) * 0.35);
-          sky = mix(sky, cloudCol, cloud);
-        }
-
-        gl_FragColor = vec4(sky, 1.0);
+        day += sunColor * (pow(sunAmt, 95.0) * 0.38 + smoothstep(0.9989, 0.9997, sunAmt) * 3.6) * (1.0 - cover * 0.85);
+        day = mix(mix(groundColor, horizonColor, exp(min(0.0, h) * 10.0)), day, smoothstep(-0.05, 0.015, h));
+        gl_FragColor = vec4(day, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
 
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(240, 24, 16), material);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -100;
+  // Draw after opaque geometry so the depth buffer rejects covered sky pixels.
+  mesh.renderOrder = 1000;
   return { mesh, uniforms };
 }

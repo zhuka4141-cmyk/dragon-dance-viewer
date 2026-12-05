@@ -1,7 +1,6 @@
 import './style.css';
-import './tai-hang-play.css';
 import { descriptions } from './parts.js';
-import { initScenePicker } from './backgrounds.js';
+import { mountMinimap } from './race-minimap.js';
 import { clampDt, damp } from './motion.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
 import { MAX_WHEEL_ROTATION, rotateSteeringWheel } from './steering-wheel.js';
@@ -19,11 +18,6 @@ const loaderEl = document.getElementById('loader');
 const loaderFill = document.getElementById('loader-fill');
 const loaderPercent = document.getElementById('loader-percent');
 const loaderStage = document.getElementById('loader-stage');
-const sceneTransition = document.getElementById('scene-transition');
-const sceneLoadPill = document.getElementById('scene-load-pill');
-const sceneLoadLabel = document.getElementById('scene-load-label');
-const sceneLoadFill = document.getElementById('scene-load-fill');
-
 const detail = document.getElementById('detail');
 const leader = document.getElementById('part-leader');
 
@@ -40,14 +34,9 @@ const stillB = document.getElementById('still-next');
 const startLightsEl = document.getElementById('start-lights');
 const startLightLamps = [...startLightsEl.querySelectorAll('.light-lamp')];
 const hudSpeed = document.getElementById('hud-speed');
-const hudSpeedUnit = document.getElementById('hud-speed-unit');
-const hudGearBlock = document.getElementById('hud-gear-block');
 const hudGear = document.getElementById('hud-gear');
-const hudRpmWrap = document.getElementById('hud-rpm-wrap');
 const hudRpmFill = document.getElementById('hud-rpm-fill');
-const hudTimeLabel = document.getElementById('hud-time-label');
 const hudTime = document.getElementById('hud-time');
-const hudProgressWrap = document.getElementById('hud-progress-wrap');
 const hudProgressFill = document.getElementById('hud-progress-fill');
 const driveCameraBtn = document.getElementById('drive-camera');
 const driveMuteBtn = document.getElementById('drive-mute');
@@ -92,10 +81,10 @@ lbRefreshBtn.innerHTML = rotateIcon;
 
 const leaderboard = createLeaderboardClient();
 
-let exploded = true;
+let exploded = false;
 let overview = false;
 let viewer = null;
-let scenePickerApi = null;
+let updateMinimap;
 let parts = [];
 let activeStill = stillA;
 let standbyStill = stillB;
@@ -291,64 +280,6 @@ function select(id, hit) {
   viewer?.select(part.id, hit);
 }
 
-// ===== 场景切换柔和雾化过渡与大文件加载提示 =====
-let worldTransitionTimer = 0;
-function showWorldLoadOverlay(text, ratio = 0) {
-  sceneLoadLabel.textContent = text;
-  sceneLoadFill.style.transform = `scaleX(${Math.max(0.05, Math.min(1, ratio)).toFixed(3)})`;
-  sceneTransition.style.opacity = '0.92';
-  sceneLoadPill.classList.add('is-visible');
-}
-function hideWorldLoadOverlay() {
-  sceneLoadPill.classList.remove('is-visible');
-  clearTimeout(worldTransitionTimer);
-  worldTransitionTimer = setTimeout(() => {
-    if (!sceneLoadPill.classList.contains('is-visible')) {
-      sceneTransition.style.opacity = '0';
-    }
-  }, 220);
-}
-
-function syncDriveButtonLabel(sceneId) {
-  if (sceneId === 'tai-hang') {
-    driveToggle.title = 'Free drive in Tai Hang';
-    driveToggle.setAttribute('aria-label', 'Drive');
-  } else {
-    driveToggle.title = 'Race at Spa-Francorchamps';
-    driveToggle.setAttribute('aria-label', 'Drive');
-  }
-}
-
-async function switchWorldWithFeedback(id) {
-  if (!viewer) return false;
-  if (viewer.getWorldId() === id) return true;
-  const needsDownload = id === 'spa';
-  let showedOverlay = false;
-  const delayId = needsDownload
-    ? setTimeout(() => {
-        showedOverlay = true;
-        showWorldLoadOverlay('Loading Spa-Francorchamps', 0.08);
-      }, 140)
-    : 0;
-  try {
-    const ok = await viewer.setWorld(id, {
-      onWorldProgress(ratio) {
-        clearTimeout(delayId);
-        showedOverlay = true;
-        showWorldLoadOverlay(`Loading Spa-Francorchamps ${Math.round(ratio * 100)}%`, ratio);
-      },
-    });
-    clearTimeout(delayId);
-    if (showedOverlay) hideWorldLoadOverlay();
-    if (ok) syncDriveButtonLabel(id);
-    return ok;
-  } catch (err) {
-    clearTimeout(delayId);
-    if (showedOverlay) hideWorldLoadOverlay();
-    throw err;
-  }
-}
-
 // ===== 顶部主工具按钮事件 =====
 assemblyToggle.addEventListener('click', () => {
   select(null);
@@ -448,7 +379,7 @@ let wheelReturnTime = null;
 
 function syncDriveControls() {
   const mode = viewer?.getDriveMode();
-  if (!viewer || (mode !== 'spa' && mode !== 'street')) return;
+  if (!mode) return;
   const keySteer = (driveInput.keyRight ? 1 : 0) - (driveInput.keyLeft ? 1 : 0);
   const steer = driveInput.wheelActive ? driveInput.wheelSteer : keySteer;
   const throttle = driveInput.keyGas || driveInput.touchGas ? 1 : 0;
@@ -729,73 +660,57 @@ async function handleScoreSubmit({ inputEl, buttonEl, statusEl, metrics }) {
   }
 }
 
+let lastHudUpdate = -Infinity;
+let lastHudPhase;
+let lastHudLights;
+
 function updateDriveTelemetry(data) {
   updateSteeringWheel(data.steerAngle);
-  if (data.mode === 'spa') {
-    const showLights = data.phase === 'countdown';
-    startLightsEl.classList.toggle('is-visible', showLights);
-    startLightLamps.forEach((lamp, i) => lamp.classList.toggle('is-lit', showLights && i < data.lightsLit));
+  updateMinimap(data);
+  const now = performance.now();
+  if (now - lastHudUpdate < 32 && lastHudPhase === data.phase && lastHudLights === data.lightsLit) return;
+  lastHudUpdate = now;
+  lastHudPhase = data.phase;
+  lastHudLights = data.lightsLit;
+  const showLights = data.phase === 'countdown';
+  startLightsEl.classList.toggle('is-visible', showLights);
+  startLightLamps.forEach((lamp, i) => lamp.classList.toggle('is-lit', showLights && i < data.lightsLit));
 
-    hudSpeed.textContent = String(Math.round(data.speedKmh));
-    hudSpeedUnit.textContent = 'km/h';
-    hudGearBlock.hidden = false;
-    hudRpmWrap.hidden = false;
-    hudProgressWrap.hidden = false;
-    const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
-    hudGear.textContent = gearText;
-    wheelGearEl.textContent = gearText;
-    hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
-    hudTimeLabel.textContent = 'SPA · 1 LAP';
-    hudTime.textContent = formatLapTime(data.lapTime);
-    hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.progress)).toFixed(4)})`;
+  hudSpeed.textContent = String(Math.round(data.speedKmh));
+  const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
+  hudGear.textContent = gearText;
+  wheelGearEl.textContent = gearText;
+  hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
+  hudTime.textContent = formatLapTime(data.lapTime);
+  hudProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, data.progress)).toFixed(4)})`;
 
-    if (data.phase === 'finished') {
-      const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
-      if (!spaFinishHandled) {
-        spaFinishHandled = true;
-        latestSpaMetrics = {
-          timeMs: Math.round(data.lapTime * 1000),
-          maxSpeedKmh: Number(data.maxSpeedKmh.toFixed(2)),
-          avgSpeedKmh: Math.round(avgKmh),
-        };
-        finishLapTime.textContent = formatLapTime(data.lapTime);
-        finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
-        finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
-        if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
-        spaSubmitScoreBtn.disabled = false;
-        spaSubmitScoreBtn.textContent = 'Submit time';
-        setStatusMsg(spaSubmitStatus, '');
-      }
-      driveFinishEl.classList.add('is-visible');
-      driveFinishEl.setAttribute('aria-hidden', 'false');
-    } else {
-      spaFinishHandled = false;
-      driveFinishEl.classList.remove('is-visible');
-      driveFinishEl.setAttribute('aria-hidden', 'true');
+  if (data.phase === 'finished') {
+    const avgKmh = data.lapTime > 0 ? 7.004 / (data.lapTime / 3600) : 0;
+    if (!spaFinishHandled) {
+      spaFinishHandled = true;
+      latestSpaMetrics = {
+        timeMs: Math.round(data.lapTime * 1000),
+        maxSpeedKmh: Number(data.maxSpeedKmh.toFixed(2)),
+        avgSpeedKmh: Math.round(avgKmh),
+      };
+      finishLapTime.textContent = formatLapTime(data.lapTime);
+      finishAvgSpeed.textContent = `${Math.round(avgKmh)} km/h`;
+      finishMaxSpeed.textContent = `${Math.round(data.maxSpeedKmh)} km/h`;
+      if (!spaDriverInput.value) spaDriverInput.value = leaderboard.getSavedDriverName();
+      spaSubmitScoreBtn.disabled = false;
+      spaSubmitScoreBtn.textContent = 'Submit time';
+      setStatusMsg(spaSubmitStatus, '');
     }
-    return;
-  }
-
-  if (data.mode === 'street') {
-    startLightsEl.classList.remove('is-visible');
-    hudSpeed.textContent = String(Math.round(data.speedKmh));
-    hudSpeedUnit.textContent = 'km/h';
-    hudGearBlock.hidden = false;
-    hudRpmWrap.hidden = false;
-    hudProgressWrap.hidden = true;
-    const gearText = data.gear === -1 ? 'R' : data.gear === 0 ? 'N' : String(data.gear);
-    hudGear.textContent = gearText;
-    wheelGearEl.textContent = gearText;
-    hudRpmFill.style.transform = `scaleX(${Math.max(0.08, Math.min(1, (data.rpm - 3800) / 9100)).toFixed(3)})`;
-    hudTimeLabel.textContent = data.streetName || 'TAI HANG';
-    hudTime.textContent = formatLapTime(data.elapsed);
+    driveFinishEl.classList.add('is-visible');
+    driveFinishEl.setAttribute('aria-hidden', 'false');
+  } else {
+    spaFinishHandled = false;
     driveFinishEl.classList.remove('is-visible');
     driveFinishEl.setAttribute('aria-hidden', 'true');
-    return;
   }
 }
 
-async function enterDriveMode() {
+function enterDriveMode() {
   if (!viewer) return;
   select(null);
   closeLeaderboard();
@@ -803,19 +718,10 @@ async function enterDriveMode() {
   driveFinishEl.classList.remove('is-visible');
   driveFinishEl.setAttribute('aria-hidden', 'true');
 
-  const currentScene = viewer.getWorldId();
-  const targetMode = currentScene === 'tai-hang' ? 'street' : 'spa';
-
-  if (targetMode === 'spa' && currentScene !== 'spa') {
-    const ok = await switchWorldWithFeedback('spa');
-    if (!ok) return;
-    scenePickerApi?.syncScene('spa');
-  }
-
-  const started = viewer.startDrive(targetMode);
-  if (!started) return;
+  if (!viewer.startDrive()) return;
+  lastHudUpdate = -Infinity;
   syncCameraButton();
-  stage.dataset.drive = targetMode;
+  stage.dataset.drive = 'spa';
   stage.classList.add('is-driving');
   stage.classList.remove('is-overview');
   overview = false;
@@ -843,9 +749,7 @@ function exitDriveMode() {
   viewer.stopDrive();
 }
 
-driveToggle.addEventListener('click', () => {
-  enterDriveMode().catch(console.error);
-});
+driveToggle.addEventListener('click', enterDriveMode);
 leaderboardToggle.addEventListener('click', () => openLeaderboard());
 lbCloseBtn.addEventListener('click', closeLeaderboard);
 lbRefreshBtn.addEventListener('click', () => {
@@ -904,9 +808,7 @@ window.addEventListener('keydown', (event) => {
       exitDriveMode();
       return;
     }
-    if (!document.getElementById('scene-picker').matches(':popover-open')) {
-      select(null);
-    }
+    select(null);
     return;
   }
 
@@ -915,7 +817,7 @@ window.addEventListener('keydown', (event) => {
     if (!event.repeat) toggleFirstPersonView();
     return;
   }
-  if (mode === 'spa' || mode === 'street') {
+  if (mode) {
     if (key === 'a' || event.key === 'ArrowLeft') {
       driveInput.keyLeft = true;
       syncDriveControls();
@@ -981,7 +883,6 @@ function fallback(error) {
   console.error(error);
   viewer = null;
   select(null);
-  scenePickerApi?.disable();
   driveToggle.hidden = true;
   leaderboardToggle.hidden = true;
   overviewToggle.hidden = true;
@@ -1011,30 +912,19 @@ async function start() {
     onProgress: ({ ratio, stage: stageText }) => setLoadProgress(ratio, stageText),
     onSelect: select,
     onAnchorMove: positionAnnotation,
-    onWorldTransition: (alpha) => {
-      if (!sceneLoadPill.classList.contains('is-visible')) {
-        sceneTransition.style.opacity = String(alpha);
-      }
-    },
     onDriveTelemetry: updateDriveTelemetry,
     onContextLost: () => fallback(new Error('WebGL context lost')),
   });
 
-  if (!(await liveViewer.setWorld(stage.dataset.scene, { immediate: true }))) return;
+  const track = await liveViewer.loadCircuit();
+  updateMinimap = mountMinimap(document.getElementById('race-minimap'), track.points);
   viewer = liveViewer;
 
-  // 先以 0.82 展开态就位，在淡入瞬间柔和舒展到 1.0，首屏即呈现丝滑活感。
-  liveViewer.explode(exploded ? 0.82 : 0, { immediate: true });
-  syncDriveButtonLabel(stage.dataset.scene);
 
   assemblyToggle.hidden = false;
   driveToggle.hidden = false;
   leaderboardToggle.hidden = false;
   overviewToggle.hidden = false;
-  scenePickerApi = initScenePicker(stage, switchWorldWithFeedback, (id) => {
-    syncDriveButtonLabel(id);
-  });
-
   setLoadProgress(1, 'Ready');
   loadState.done = true;
   if (!loadState.raf) loadState.raf = requestAnimationFrame(tickLoader);
@@ -1043,7 +933,6 @@ async function start() {
     canvas.classList.add('ready');
     canvas.removeAttribute('aria-hidden');
     stage.classList.add('is-ready');
-    if (exploded) liveViewer.explode(1);
   });
 }
 

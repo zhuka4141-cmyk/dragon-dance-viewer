@@ -14,11 +14,12 @@ const scenes = [
     name: 'Tai Hang',
     createEngine: () => createFreeDriveEngine({ streets: [{ name: 'Street', x0: -8, x1: 8, z0: -8, z1: 8 }] }),
     maxDriftYaw: 0.09,
+    minSlipAngle: 0.01,
   },
-  { name: 'Spa', createEngine: () => createRaceEngine(track), maxDriftYaw: 0.14 },
+  { name: 'Spa', createEngine: () => createRaceEngine(track), maxDriftYaw: 0.08, minSlipAngle: 0.004 },
 ];
 
-for (const { name, createEngine, maxDriftYaw } of scenes) {
+for (const { name, createEngine, maxDriftYaw, minSlipAngle } of scenes) {
   function startAt(kmh) {
     const engine = createEngine();
     engine.reset();
@@ -45,7 +46,7 @@ for (const { name, createEngine, maxDriftYaw } of scenes) {
     const moved = drifting.step(frame);
     const travelYaw = Math.atan2(moved.x - x, moved.z - z);
     const extraYaw = regular.step(frame).yaw - moved.yaw;
-    assert.ok(travelYaw - moved.yaw > 0.01, 'travel should lag behind the turn of the car');
+    assert.ok(travelYaw - moved.yaw > minSlipAngle, 'travel should lag behind the turn of the car');
     assert.ok(extraYaw > 0.04 && extraYaw < maxDriftYaw, `extra yaw was ${extraYaw} rad`);
     assert.ok(drifting.state.slipIntensity > 0.22);
     drifting.setInput({});

@@ -24,8 +24,7 @@ main {
 
 /* ===== 画布与静态回退舞台 ===== */
 #canvas,
-#still-stage,
-#scene-transition {
+#still-stage {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -75,59 +74,6 @@ main.is-fallback #still-stage { opacity: 1; }
 #canvas canvas:active { cursor: grabbing; }
 #canvas canvas.is-hovering:not(:active) { cursor: pointer; }
 main.is-driving #canvas canvas { cursor: default; }
-
-/* ===== 3D 场景切换柔焦雾化过渡膜 ===== */
-#scene-transition {
-  z-index: 6;
-  pointer-events: none;
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  background: radial-gradient(circle at 50% 46%, #1c2633eb 0%, #0e141cf5 100%);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  transition: opacity 0.24s var(--ease-out);
-  will-change: opacity;
-}
-.scene-load-pill {
-  display: grid;
-  gap: 10px;
-  min-width: 240px;
-  padding: 14px 20px;
-  border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(18, 24, 32, 0.78);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 16px 40px rgba(0, 0, 0, 0.45);
-  text-align: center;
-  opacity: 0;
-  transform: translateY(6px) scale(0.97);
-  transition: opacity 0.28s var(--ease-out), transform 0.32s var(--ease-out);
-}
-.scene-load-pill.is-visible {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-#scene-load-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: #f0f4f8;
-}
-.scene-load-track {
-  display: block;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-#scene-load-fill {
-  display: block;
-  height: 100%;
-  width: 100%;
-  border-radius: inherit;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: linear-gradient(90deg, #ff5e24 0%, #ff9d42 60%, #ffd996 100%);
-}
 
 /* ===== 全新液态玻璃加载页与真实进度条 ===== */
 #loader {
@@ -266,7 +212,7 @@ main.is-driving #canvas canvas { cursor: default; }
 /* ===== 右上工具栏（全量平滑线性/弹性过渡，无硬切） ===== */
 .scene-tools {
   position: absolute;
-  z-index: 4;
+  z-index: 7;
   top: max(16px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
   display: flex;
@@ -277,6 +223,7 @@ main.is-driving #canvas canvas { cursor: default; }
   pointer-events: none;
   transition: opacity 0.45s var(--ease-out), transform 0.5s var(--ease-out);
 }
+.scene-tools .tool-button * { pointer-events: none; }
 main.is-ready .scene-tools,
 main.is-fallback .scene-tools {
   opacity: 1;
@@ -394,101 +341,6 @@ main.is-driving .scene-tools {
 .icon-swap .icon-b { opacity: 0; transform: scale(0.6) rotate(-42deg); }
 .tool-button[aria-pressed="true"] .icon-swap .icon-a { opacity: 0; transform: scale(0.6) rotate(42deg); }
 .tool-button[aria-pressed="true"] .icon-swap .icon-b { opacity: 1; transform: scale(1) rotate(0deg); }
-
-/* ===== 场景选择 Popover（@starting-style 无硬切进出场） ===== */
-#scene-picker {
-  position: fixed;
-  inset: calc(max(16px, env(safe-area-inset-top)) + 54px) max(16px, env(safe-area-inset-right)) auto auto;
-  margin: 0;
-  width: min(344px, calc(100vw - 32px));
-  max-height: calc(100dvh - 88px);
-  overflow: auto;
-  padding: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 22px;
-  background: rgba(24, 29, 36, 0.92);
-  color: #f5f6f7;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 18px 42px rgba(8, 12, 18, 0.52);
-  -webkit-backdrop-filter: blur(24px) saturate(155%);
-  backdrop-filter: blur(24px) saturate(155%);
-  transform-origin: top right;
-  opacity: 0;
-  transform: translateY(-8px) scale(0.96);
-  transition:
-    opacity 0.26s var(--ease-out),
-    transform 0.32s var(--ease-out),
-    overlay 0.26s allow-discrete,
-    display 0.26s allow-discrete;
-}
-#scene-picker:popover-open {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-@starting-style {
-  #scene-picker:popover-open {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.96);
-  }
-}
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  #scene-picker { background: rgba(26, 31, 38, 0.8); }
-}
-#scene-picker h2 { margin: 2px 6px 9px; font-size: 15px; font-weight: 650; }
-#scene-options { display: grid; gap: 4px; }
-.scene-option {
-  width: 100%;
-  min-height: 54px;
-  display: grid;
-  grid-template-columns: 50px minmax(0, 1fr) 20px;
-  align-items: center;
-  gap: 10px;
-  padding: 6px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 0.24s var(--ease-out), border-color 0.24s var(--ease-out), transform 0.22s var(--ease-spring);
-}
-.scene-option:hover { background: rgba(255, 255, 255, 0.08); }
-.scene-option:active { transform: scale(0.985); }
-.scene-option[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 210, 173, 0.28);
-}
-.scene-option img { width: 50px; height: 37px; object-fit: cover; border-radius: 7px; }
-.scene-option strong, .scene-option small { display: block; overflow-wrap: anywhere; }
-.scene-option strong { font-size: 13px; font-weight: 650; }
-.scene-option small { margin-top: 3px; color: #dbe2ea; font-size: 11px; }
-.scene-check {
-  color: #ffd2ad;
-  opacity: 0;
-  transform: scale(0.65);
-  transition: opacity 0.25s var(--ease-out), transform 0.28s var(--ease-spring);
-}
-.scene-option[aria-pressed="true"] .scene-check {
-  opacity: 1;
-  transform: scale(1);
-}
-.scene-check svg { display: block; width: 17px; height: 17px; }
-#scene-credit { margin: 9px 6px 1px; color: #dbe2ea; font-size: 11px; line-height: 1.5; }
-#scene-credit a { color: inherit; text-underline-offset: 2px; }
-#scene-error {
-  margin: 0 6px;
-  max-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  color: #ffd2ad;
-  font-size: 11px;
-  transition: opacity 0.26s var(--ease-out), max-height 0.28s var(--ease-out), margin 0.28s var(--ease-out);
-}
-#scene-error.is-visible {
-  margin: 8px 6px 2px;
-  max-height: 44px;
-  opacity: 1;
-}
 
 #viewer-status {
   position: absolute;
@@ -700,6 +552,29 @@ main.is-overview:not(.is-driving) #roam-pad {
   transition: opacity 0.42s var(--ease-out);
 }
 main.is-driving #drive-hud { opacity: 1; }
+main:not(.is-driving) #drive-hud { visibility: hidden; }
+
+.race-minimap {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 60px);
+  right: max(16px, env(safe-area-inset-right));
+  width: clamp(118px, 16vw, 164px);
+  height: auto;
+  aspect-ratio: 1;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 16px;
+  background: rgba(11, 17, 24, 0.83);
+  pointer-events: none;
+}
+.map-route-outline, .map-route, .map-start { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.map-route-outline { stroke: #495565; stroke-width: 7; }
+.map-route { stroke: #dae4ee; stroke-width: 3; }
+.map-start { stroke: #fff; stroke-width: 2; }
+.map-car { fill: #ff9b43; stroke: #161b23; stroke-width: 1.5; stroke-linejoin: round; }
+
+@media (min-height: 501px) and (max-width: 1150px) {
+  .race-minimap { top: calc(max(14px, env(safe-area-inset-top)) + 164px); }
+}
 
 .drive-top {
   position: absolute;
@@ -1226,8 +1101,11 @@ main.is-driving[data-drive="spa"] .spa-controls {
     top: max(12px, env(safe-area-inset-top));
     right: max(12px, env(safe-area-inset-right));
     gap: 6px;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
-  .tool-button { height: 40px; padding: 0 12px; font-size: 12px; }
+  .tool-button { height: 40px; padding: 0 12px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
   .tool-button.icon-only { width: 40px; }
   #drive-toggle { min-width: 88px; padding: 0 11px; }
   #assembly-toggle { min-width: 80px; }
@@ -1246,6 +1124,12 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .loader-visual { width: min(390px, 76vw, 88vh); }
   .loader-panel { padding: 12px 16px; }
   main.is-driving .scene-tools { visibility: hidden; }
+  .race-minimap {
+    top: calc(max(6px, env(safe-area-inset-top)) + 50px);
+    right: max(10px, env(safe-area-inset-right));
+    width: clamp(78px, 31vh, 132px);
+    border-radius: 12px;
+  }
 
   .drive-top {
     inset: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto max(8px, env(safe-area-inset-left));
@@ -1319,6 +1203,14 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .steering-wheel { width: min(calc(2 * var(--wheel-size)), 44vw); }
   .wheel-gear { font-size: 28px; }
   .wheel-hint { display: none; }
+}
+
+@media (any-pointer: coarse) {
+  main.is-driving .drive-bar, main.is-driving .pedal-btn {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .steering-wheel { filter: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
