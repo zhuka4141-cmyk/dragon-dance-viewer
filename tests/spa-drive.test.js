@@ -30,18 +30,24 @@ test('buildSpaTrack computes closed loop length, tangent, and closest projection
   assert.ok(Math.abs(hit.lateral - 0.15) < 0.05, `lateral expected ~0.15 (right side -X), got ${hit.lateral}`);
 });
 
-test('normal low-speed turn curvature increases by 70% and the boost tapers out at high speed', () => {
-  const track = makeOvalTrack();
-  for (const [speed, previousGain, curvatureGain] of [[75, 1.995 * 1.5, 1.7], [290, 1, 1]]) {
-    const engine = createRaceEngine(track);
-    while (engine.state.phase === 'countdown') engine.step(0.05);
-    engine.state.vx = speed / (3.6 * SPA_SCALE);
-    engine.state.steerAngle = 0.5;
-    engine.setInput({ steer: 0.5 });
-    const { frontSteerRad } = engine.step(1 / 120);
-    const baseTurn = 0.5 * 0.45 * (1 - 0.8 * (speed / REF_HIGH_SPEED_KMH) ** 0.72);
-    const previousCurvature = Math.tan(baseTurn * previousGain);
-    assert.ok(Math.abs(Math.tan(frontSteerRad) + previousCurvature * curvatureGain) < 1e-9, `unexpected right turn at ${speed} km/h`);
+test('small steering inputs turn gently at low speed and stay responsive at high speed', () => {
+  const points = Array.from({ length: 101 }, (_, i) => [0, 0, i * 0.5]);
+  const track = buildSpaTrack([...points, [10, 0, 50], [10, 0, 0]]);
+  const cases = [
+    { speed: 20, steer: 0.65, minYaw: 5, maxYaw: 8 },
+    { speed: 75, steer: 0.22, minYaw: 3.5, maxYaw: 4.8 },
+    { speed: 300, steer: 0.22, minYaw: 1.2, maxYaw: 2 },
+  ];
+  for (const { speed, steer, minYaw, maxYaw } of cases) {
+    for (const direction of [-1, 1]) {
+      const engine = createRaceEngine(track);
+      Object.assign(engine.state, { phase: 'racing', z: 20, yaw: 0, vx: speed / (3.6 * SPA_SCALE) });
+      engine.setInput({ steer: direction * steer });
+      for (let step = 0; step < 24; step++) engine.step(1 / 120);
+      const yaw = -direction * engine.state.yaw * 180 / Math.PI;
+      assert.equal(engine.state.surface, 'asphalt');
+      assert.ok(yaw > minYaw && yaw < maxYaw, `unexpected heading change of ${yaw}° at ${speed} km/h`);
+    }
   }
 });
 

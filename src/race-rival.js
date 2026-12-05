@@ -15,7 +15,7 @@ function buildSpeedProfile(track) {
     const after = track.sampleAt(s + 0.75);
     const headingChange = Math.atan2(after.tx, after.tz) - Math.atan2(before.tx, before.tz);
     const curvature = Math.abs(Math.atan2(Math.sin(headingChange), Math.cos(headingChange))) / 1.5;
-    return clamp(Math.sqrt(1.25 / Math.max(curvature, 0.001)), 72 / SPEED_SCALE, 345 / SPEED_SCALE);
+    return clamp(Math.sqrt(1.17 / Math.max(curvature, 0.001)), 72 / SPEED_SCALE, 360 / SPEED_SCALE);
   });
   // Carry each corner's speed limit backward into its braking zone, including across the finish line.
   for (let i = count * 2 - 1; i >= 0; i--) {
@@ -48,7 +48,7 @@ export function createComputerRacer(track) {
     if (state.phase === 'racing') {
       const position = track.project(state.x, state.z, state.trackIndex);
       const speed = Math.max(0, state.vx);
-      const aim = track.sampleAt(position.s + 0.28 + speed * 0.32);
+      const aim = track.sampleAt(position.s + 0.28 + speed * 0.35);
       const error = Math.atan2(aim.x - state.x, aim.z - state.z) - state.yaw;
       const speedError = targetSpeedAt(position.s) - state.speedKmh;
       engine.setInput({

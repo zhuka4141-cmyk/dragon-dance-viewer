@@ -768,7 +768,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
 .steering-wheel {
   --wheel-size: 158px;
   position: relative;
-  width: var(--wheel-size);
+  width: calc(0.75 * var(--wheel-diameter, var(--wheel-size)));
   aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
@@ -1216,7 +1216,7 @@ main.is-driving[data-drive="spa"] .spa-controls {
 }
 
 @media (any-pointer: coarse) and (orientation: landscape) and (min-width: 800px) and (min-height: 480px) {
-  .steering-wheel { width: min(calc(2 * var(--wheel-size)), 44vw); }
+  .steering-wheel { --wheel-diameter: min(2 * var(--wheel-size), 44vw); }
   .wheel-gear { font-size: 28px; }
   .wheel-hint { display: none; }
 }

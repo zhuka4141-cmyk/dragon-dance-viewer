@@ -18,6 +18,8 @@ const COUNTDOWN_HOLD_SEC = 0.45;
 const MAX_FRONT_WHEEL_ANGLE = 0.45;
 const CORNER_STEER_BOOST = 1.9925;
 const LOW_SPEED_TURN_GAIN = 0.7;
+const LOW_SPEED_STEERING_SCALE = 0.66;
+const HIGH_SPEED_STEERING_SCALE = 1.8;
 const OFFTRACK_TARGET_MPS = 150 / (3.6 * SPA_SCALE);
 const PACEJKA_STIFFNESS = 8.2;
 const PACEJKA_SHAPE = 1.42;
@@ -496,7 +498,7 @@ export function createRaceEngine(track) {
       state.rpm = damp(state.rpm, targetRpm, 11, dt);
       state.steerAngle = damp(state.steerAngle, input.steer, 14, dt);
       const turn = state.steerAngle * MAX_FRONT_WHEEL_ANGLE * (1 + CORNER_STEER_BOOST);
-      state.frontSteerRad = -Math.atan(Math.tan(turn) * (1 + LOW_SPEED_TURN_GAIN));
+      state.frontSteerRad = -Math.atan(Math.tan(turn) * (1 + LOW_SPEED_TURN_GAIN)) * LOW_SPEED_STEERING_SCALE;
       return state;
     }
 
@@ -509,10 +511,14 @@ export function createRaceEngine(track) {
     // 方向盘平滑阻尼 + 速度自适应转向比（高速时渐进收紧前轮转角保持稳定性）
     const rawSpeedNorm = Math.abs(state.vx) / REF_HIGH_SPEED_MPS;
     const speedRatio = Math.min(1, rawSpeedNorm);
-    // Give normal cornering more authority below 108 km/h, then taper it out by 263 km/h.
-    // Keep the extra response out of the main slide and ease it back in as the tires settle.
-    const highSpeedBlend = Math.min(1, Math.max(0, (speedRatio - 0.30) / 0.43));
-    const cornerResponse = (1 - highSpeedBlend ** 2 * (3 - 2 * highSpeedBlend)) * Math.max(0, 1 - drift * 4);
+    const gripSteer = Math.max(0, 1 - drift * 4);
+    const cornerBlend = Math.min(1, Math.max(0, (speedRatio - 0.30) / 0.43));
+    const cornerResponse = (1 - cornerBlend ** 2 * (3 - 2 * cornerBlend)) * gripSteer;
+    // Blend the steering ratio from 65 to 281 km/h, restoring normal response as the tires settle after a drift.
+    const highSpeedBlend = Math.min(1, Math.max(0, (speedRatio - 0.18) / 0.60));
+    const highSpeedResponse = highSpeedBlend ** 2 * (3 - 2 * highSpeedBlend);
+    const steeringScale = LOW_SPEED_STEERING_SCALE
+      + (HIGH_SPEED_STEERING_SCALE - LOW_SPEED_STEERING_SCALE) * highSpeedResponse;
     const buildingSteer = steerInput * state.steerAngle >= 0 && Math.abs(steerInput) > Math.abs(state.steerAngle);
     const steerSpeed = buildingSteer ? 13 - 5 * drift : 17;
     state.steerAngle = damp(state.steerAngle, steerInput, steerSpeed, dt);
@@ -521,7 +527,8 @@ export function createRaceEngine(track) {
     const baseTurn = state.steerAngle * maxWheelSteerRad * (1 - 0.12 * drift) * (1 + CORNER_STEER_BOOST * cornerResponse);
     // Multiply curvature without asking the front wheels to turn beyond 90 degrees.
     const turnGain = LOW_SPEED_TURN_GAIN * cornerResponse;
-    const deltaRight = turnGain ? Math.atan(Math.tan(baseTurn) * (1 + turnGain)) : baseTurn;
+    const cornerTurn = turnGain ? Math.atan(Math.tan(baseTurn) * (1 + turnGain)) : baseTurn;
+    const deltaRight = cornerTurn * (1 + (steeringScale - 1) * gripSteer);
     state.frontSteerRad = -deltaRight;
 
     const projBefore = track.project(state.x, state.z, state.trackIndex);
@@ -621,7 +628,8 @@ export function createRaceEngine(track) {
           const fyRear = pacejkaLateral(alphaRear, latGripBase * 1.04 * (1 - 0.72 * drift), rearLoad);
 
           const ay = fyFront + fyRear;
-          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * (1 + 1.82 * cornerResponse);
+          const yawResponse = 1 + 1.45 * cornerResponse + 0.25 * highSpeedResponse * gripSteer;
+          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * yawResponse;
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio - 1.8 * cornerResponse);
           const driftYawTorque = -deltaRight * drift * 58;
