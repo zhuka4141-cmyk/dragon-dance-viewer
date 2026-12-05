@@ -30,12 +30,12 @@ const spaConfig = {
 };
 
 
-export async function loadSpaWorld(onProgress) {
+export async function loadSpaWorld(onProgress, { highDetail = false } = {}) {
   const [{ createSpaCircuit }, data] = await Promise.all([
     import('./worlds/spa-circuit.js'),
     new THREE.FileLoader().setResponseType('json').loadAsync('./assets/spa-circuit.json', onProgress),
   ]);
-  const result = createSpaCircuit(data);
+  const result = createSpaCircuit(data, { highDetail });
   result.group.updateMatrixWorld(true);
   const occluders = [];
   result.group.traverse((node) => {

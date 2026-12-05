@@ -21,10 +21,9 @@ export function getLampGlowTexture() {
   return cachedGlowTexture;
 }
 
-/** 供车漆、玻璃与金属反射使用的低分辨率户外环境。 */
-export function createOutdoorEnvironment({ skyTop, skyHorizon, skyGround, sunlight, light }) {
-  const width = 128;
-  const height = 64;
+/** 供车漆、玻璃与金属反射使用的户外环境。 */
+export function createOutdoorEnvironment({ skyTop, skyHorizon, skyGround, sunlight, light }, width = 128) {
+  const height = width / 2;
   const pixels = new Uint16Array(width * height * 4);
   const zenith = new THREE.Color(skyTop);
   const horizon = new THREE.Color(skyHorizon);

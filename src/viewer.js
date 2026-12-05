@@ -14,6 +14,8 @@ import { createEngineAudio } from './engine-audio.js';
 import { createOutdoorEnvironment, createSkyDome } from './spa-enhance.js';
 
 const DRAGON_ESTIMATED_BYTES = 18_350_000;
+const ANDROID_HIGH_QUALITY = import.meta.env.MODE === 'android';
+const ANDROID_PIXEL_LIMIT = 3840 * 2160;
 
 /** 轮胎侧滑与砂石烟尘粒子尾迹系统。 */
 function createPlumeSystem(scene, { color = 0xeef6ff, size = 0.024, count = 80 } = {}) {
@@ -87,7 +89,12 @@ export async function createViewer(container, parts, events) {
   reportProgress(0.05, 'Starting the 3D engine');
 
   const coarsePointer = window.matchMedia('(any-pointer: coarse)').matches;
-  const renderer = new THREE.WebGLRenderer({ antialias: !coarsePointer, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({
+    antialias: ANDROID_HIGH_QUALITY || !coarsePointer,
+    powerPreference: 'high-performance',
+  });
+  const gl = renderer.getContext();
+  const maxRenderSize = ANDROID_HIGH_QUALITY ? gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) : 0;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.006, 360);
   const defaultDirection = new THREE.Vector3(1.35, 0.49, 1.65).normalize();
@@ -212,7 +219,7 @@ export async function createViewer(container, parts, events) {
   }
 
   // 天空穹顶与三点自然光照系统（主阳 + 天地双色环境漫反射 + 冷色轮廓光）
-  const skyDome = createSkyDome({ fastClouds: coarsePointer });
+  const skyDome = createSkyDome({ fastClouds: coarsePointer && !ANDROID_HIGH_QUALITY });
   scene.add(skyDome.mesh);
 
   const hemi = new THREE.HemisphereLight(0xd8ecff, 0x5c5346, 0.72);
@@ -421,8 +428,8 @@ export async function createViewer(container, parts, events) {
     targetLightPos.fromArray(cfg.light);
     uniforms.sunDir.value.copy(targetLightPos).normalize();
     uniforms.cloudIntensity.value = cfg.clouds;
-    scene.environment = createOutdoorEnvironment(cfg);
-    scene.environmentIntensity = 0.78;
+    scene.environment = createOutdoorEnvironment(cfg, ANDROID_HIGH_QUALITY ? 512 : 128);
+    scene.environmentIntensity = ANDROID_HIGH_QUALITY ? 0.92 : 0.78;
 
     hemi.color.set(cfg.hemiSky);
     hemi.groundColor.set(cfg.hemiGround);
@@ -432,12 +439,13 @@ export async function createViewer(container, parts, events) {
     key.intensity = cfg.sunlightStrength;
     rim.intensity = cfg.rimStrength;
     renderer.toneMappingExposure = cfg.exposure;
-    const shadowSize = coarsePointer ? 768 : 1536;
+    const shadowSize = ANDROID_HIGH_QUALITY ? 2048 : coarsePointer ? 768 : 1536;
     key.shadow.mapSize.set(shadowSize, shadowSize);
     const distance = cfg.shadowDistance;
     Object.assign(key.shadow.camera, { left: -distance, right: distance, bottom: -distance, top: distance });
     key.shadow.camera.updateProjectionMatrix();
-    key.shadow.normalBias = 0.002;
+    key.shadow.normalBias = ANDROID_HIGH_QUALITY ? 0.0012 : 0.002;
+    key.shadow.radius = ANDROID_HIGH_QUALITY ? 3.5 : 2.5;
     renderer.shadowMap.needsUpdate = true;
   }
 
@@ -547,6 +555,7 @@ export async function createViewer(container, parts, events) {
     object.traverse((node) => {
       if (!node.isMesh || !node.material) return;
       node.castShadow = true;
+      if (ANDROID_HIGH_QUALITY) node.receiveShadow = true;
       meshes.push({ mesh: node, original: node.material, faded: null });
     });
     return { id, meshes, opacity: 1, target: 1 };
@@ -666,7 +675,10 @@ export async function createViewer(container, parts, events) {
       rivalName = savedReplay ? 'Top-Speed Ghost' : 'Reference Ghost';
     }
     const material = driveMode === 'ghost' ? ghostMaterial : rivalMaterial;
-    for (const mesh of rivalMeshes) mesh.material = material;
+    for (const mesh of rivalMeshes) {
+      mesh.material = material;
+      mesh.castShadow = mesh.receiveShadow = ANDROID_HIGH_QUALITY && driveMode === 'ai';
+    }
   }
 
   function stepRival(dt, player) {
@@ -687,7 +699,9 @@ export async function createViewer(container, parts, events) {
       if (rivalElapsed >= ghost.time) finishTime = ghost.time;
     }
     // Leave the finish line open once the rival has finished its lap.
-    rivalRig.visible = finishTime === null;
+    const visible = finishTime === null;
+    if (ANDROID_HIGH_QUALITY && computer && rivalRig.visible !== visible) renderer.shadowMap.needsUpdate = true;
+    rivalRig.visible = visible;
     return { x: pose.x, z: pose.z, yaw: pose.yaw, name: rivalName, finishTime, targetTime: ghost?.time ?? finishTime };
   }
 
@@ -770,9 +784,10 @@ export async function createViewer(container, parts, events) {
     }
 
     // Update shadows on their own cadence so a faster display doesn't add more shadow passes.
-    const shadowInterval = coarsePointer ? 1 / 24 : 1 / 30;
+    const shadowInterval = coarsePointer && !ANDROID_HIGH_QUALITY ? 1 / 24 : 1 / 30;
+    const rivalMoving = ANDROID_HIGH_QUALITY && rivalRig.visible && computer?.state.speedKmh > 0.2;
     shadowElapsed += dt;
-    if (!driveShadowPrimed || (st.speedKmh > 0.2 && shadowElapsed >= shadowInterval)) {
+    if (!driveShadowPrimed || ((st.speedKmh > 0.2 || rivalMoving) && shadowElapsed >= shadowInterval)) {
       shadowElapsed = shadowElapsed % shadowInterval;
       driveShadowPrimed = true;
       // Keep the preview and several metres of road under the moving shadow camera.
@@ -966,7 +981,7 @@ export async function createViewer(container, parts, events) {
     if (stepPartFade(dt)) keepGoing = true;
 
     if (driveMode) {
-      adaptRenderBudget(frameMs);
+      if (!ANDROID_HIGH_QUALITY) adaptRenderBudget(frameMs);
       if (stepSpaDrive(dt)) keepGoing = true;
     } else if (stepCamera(dt)) {
       keepGoing = true;
@@ -1030,6 +1045,15 @@ export async function createViewer(container, parts, events) {
     const { clientWidth: width, clientHeight: height } = container;
     if (!width || !height) return;
     const nativeRatio = window.devicePixelRatio || 1;
+    if (ANDROID_HIGH_QUALITY) {
+      const ratio = Math.min(
+        nativeRatio,
+        Math.sqrt(ANDROID_PIXEL_LIMIT / (width * height)),
+        maxRenderSize / Math.max(width, height),
+      );
+      if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+      return;
+    }
     const maxDrivingPixels = coarsePointer ? 950_000 : 2_100_000;
     const driveRatio = Math.min(nativeRatio, coarsePointer ? 1 : 1.5, Math.sqrt(maxDrivingPixels / (width * height)));
     const ratio = driveMode ? driveRatio * driveRenderScale : Math.min(nativeRatio, coarsePointer ? 1.25 : 2);
@@ -1146,8 +1170,23 @@ export async function createViewer(container, parts, events) {
       world = await loadSpaWorld((progress) => {
         const ratio = normalizeLoadProgress(progress.loaded, progress.total, SPA_ESTIMATED_BYTES);
         reportProgress(0.86 + ratio * 0.1, 'Loading Spa-Francorchamps');
-      });
+      }, { highDetail: ANDROID_HIGH_QUALITY });
       if (lost) throw new Error('WebGL context lost while loading Spa');
+      if (ANDROID_HIGH_QUALITY) {
+        const anisotropy = renderer.capabilities.getMaxAnisotropy();
+        for (const group of [model, world.group]) {
+          group.traverse(({ material }) => {
+            if (!material) return;
+            for (const surface of Array.isArray(material) ? material : [material]) {
+              for (const texture of [surface.map, surface.bumpMap, surface.normalMap]) {
+                if (texture && texture.minFilter !== THREE.LinearFilter && texture.minFilter !== THREE.NearestFilter) {
+                  texture.anisotropy = Math.max(1, anisotropy);
+                }
+              }
+            }
+          });
+        }
+      }
       scene.add(world.group);
       applySpaLighting(world.config);
       updateFraming(false, true);

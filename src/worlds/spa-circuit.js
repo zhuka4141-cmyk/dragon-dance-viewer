@@ -465,7 +465,7 @@ function appendStrip(buf, curveData, sStart, sEnd, stepM, profileFn, { doubleFli
 }
 
 /** 2.2 构建阿登丘陵地形、土壤裙边与外围地平托底 */
-function buildTerrain(group, data, curveData, pitRange) {
+function buildTerrain(group, data, curveData, pitRange, textureScale) {
   const tData = data.terrain;
   const { cols: demCols, rows: demRows, heights: demH, origin, east, north, step, rect } = tData;
   const [dxDem, dyDem] = step;
@@ -586,8 +586,8 @@ function buildTerrain(group, data, curveData, pitRange) {
   terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
   terrainGeo.computeVertexNormals();
 
-  const grassTex = createNoiseTexture(256, 223, 32, 1.35, 101);
-  const grassRelief = createNoiseTexture(256, 165, 52, 3.8, 102);
+  const grassTex = createNoiseTexture(256 * textureScale, 223, 32, 1.35, 101);
+  const grassRelief = createNoiseTexture(256 * textureScale, 165, 52, 3.8, 102);
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.95,
@@ -697,7 +697,7 @@ function mergeSideIntervals(intervals, minGap = 0.05) {
 }
 
 /** 2.3 计算全圈路肩区间并构建沥青路面、白边线、红白路肩、缓冲区与发车格 */
-function buildRoadSystem(group, curveData, markS, pitRange) {
+function buildRoadSystem(group, curveData, markS, pitRange, textureScale) {
   const { totalLength, count, kappa, inside, sArr } = curveData;
 
   // 1) 主沥青路面（7 列主面 + 两侧斜插入地基的收边裙，彻底消灭地形接缝）
@@ -729,9 +729,9 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
     });
   });
 
-  const asphaltTex = createNoiseTexture(384, 218, 44, 1.9, 202);
-  const asphaltRelief = createNoiseTexture(256, 156, 50, 5.0, 206);
-  const paintWear = createNoiseTexture(128, 231, 38, 3.7, 205);
+  const asphaltTex = createNoiseTexture(384 * textureScale, 218, 44, 1.9, 202);
+  const asphaltRelief = createNoiseTexture(256 * textureScale, 156, 50, 5.0, 206);
+  const paintWear = createNoiseTexture(128 * textureScale, 231, 38, 3.7, 205);
   makeMesh(
     group,
     'Spa asphalt ribbon',
@@ -950,7 +950,7 @@ function buildRoadSystem(group, curveData, markS, pitRange) {
   });
   makeMesh(group, 'Asphalt run-off aprons', runoffBuf, runoffMat, { receiveShadow: true });
 
-  const gravelTex = createNoiseTexture(256, 224, 42, 4.5, 303);
+  const gravelTex = createNoiseTexture(256 * textureScale, 224, 42, 4.5, 303);
   const gravelMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.96,
@@ -2179,15 +2179,16 @@ function computePitRange(curveData) {
 }
 
 /** 程序化构建 1:24 斯帕-弗朗科尔尚写实赛车场 */
-export function createSpaCircuit(data) {
+export function createSpaCircuit(data, { highDetail = false } = {}) {
   const group = new THREE.Group();
   group.name = 'Spa-Francorchamps 1:24 Realistic Circuit';
 
+  const textureScale = highDetail ? 2 : 1;
   const curveData = buildCurveData(data);
   const pitRange = computePitRange(curveData);
   buildDistantRidges(group);
-  const { queryTerrainHeight } = buildTerrain(group, data, curveData, pitRange);
-  const { kerbRuns, outerCorners } = buildRoadSystem(group, curveData, curveData.markS, pitRange);
+  const { queryTerrainHeight } = buildTerrain(group, data, curveData, pitRange, textureScale);
+  const { kerbRuns, outerCorners } = buildRoadSystem(group, curveData, curveData.markS, pitRange, textureScale);
   curveData.track.attachKerbRuns(kerbRuns);
   buildVerges(group, curveData, pitRange, queryTerrainHeight);
   const startGantry = buildFurniture(group, curveData, curveData.markS, pitRange, outerCorners, queryTerrainHeight);
