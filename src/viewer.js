@@ -1306,7 +1306,7 @@ export async function createViewer(container, parts, events) {
       prevDrivePhase = '';
 
       driveMode = mode;
-      spaEngine = createRaceEngine(world.track);
+      spaEngine = createRaceEngine(world.track, { steeringBoost: ANDROID_HIGH_QUALITY ? 0.5 : 0 });
       resetRival(savedReplay);
       syncHelmetVisibility();
       resetRenderBudget();

@@ -4,7 +4,7 @@ import { mountMinimap } from './race-minimap.js';
 import { clampDt, damp } from './motion.js';
 import { createLeaderboardClient, formatSpaTimeMs, sanitizeDriverName } from './leaderboard.js';
 import { createGhostStore } from './ghost-lap.js';
-import { MAX_WHEEL_ROTATION, rotateSteeringWheel } from './steering-wheel.js';
+import { ANDROID_MAX_WHEEL_ROTATION, MAX_WHEEL_ROTATION, rotateSteeringWheel, steerToWheelAngle, wheelAngleToSteer } from './steering-wheel.js';
 import overviewIcon from 'lucide/icons/scan-line.svg?raw';
 import closeViewIcon from 'lucide/icons/focus.svg?raw';
 import driveIcon from 'lucide/icons/flag.svg?raw';
@@ -14,6 +14,9 @@ import volumeOffIcon from 'lucide/icons/volume-x.svg?raw';
 import rotateIcon from 'lucide/icons/rotate-ccw.svg?raw';
 
 const stage = document.getElementById('stage');
+const androidBuild = import.meta.env.MODE === 'android';
+const maxWheelRotation = androidBuild ? ANDROID_MAX_WHEEL_ROTATION : MAX_WHEEL_ROTATION;
+if (androidBuild) stage.classList.add('android-build');
 const canvas = document.getElementById('canvas');
 const loaderEl = document.getElementById('loader');
 const loaderFill = document.getElementById('loader-fill');
@@ -404,7 +407,7 @@ function renderSteeringWheel(angle) {
 function updateSteeringWheel(steer) {
   // The held wheel follows the finger while the car applies its own steering damping.
   if (touchWheel) return;
-  const target = steer * MAX_WHEEL_ROTATION;
+  const target = steerToWheelAngle(steer, maxWheelRotation);
   if (wheelReturnTime === null) {
     renderSteeringWheel(target);
     return;
@@ -437,7 +440,7 @@ wheelPad.addEventListener('pointerdown', (event) => {
       fingerAngle: null,
     };
     touchWheel.fingerAngle = touchAngle(event, touchWheel);
-    driveInput.wheelSteer = displayedWheelAngle / MAX_WHEEL_ROTATION;
+    driveInput.wheelSteer = wheelAngleToSteer(displayedWheelAngle, maxWheelRotation);
     syncDriveControls();
     return;
   }
@@ -458,9 +461,9 @@ wheelPad.addEventListener('pointermove', (event) => {
   if (touchWheel) {
     const angle = touchAngle(event, touchWheel);
     if (angle !== null && touchWheel.fingerAngle !== null) {
-      const rotation = rotateSteeringWheel(displayedWheelAngle, touchWheel.fingerAngle, angle);
+      const rotation = rotateSteeringWheel(displayedWheelAngle, touchWheel.fingerAngle, angle, maxWheelRotation);
       renderSteeringWheel(rotation);
-      driveInput.wheelSteer = rotation / MAX_WHEEL_ROTATION;
+      driveInput.wheelSteer = wheelAngleToSteer(rotation, maxWheelRotation);
       syncDriveControls();
     }
     touchWheel.fingerAngle = angle;

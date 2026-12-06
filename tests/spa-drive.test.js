@@ -51,6 +51,26 @@ test('small steering inputs turn gently at low speed and stay responsive at high
   }
 });
 
+test('the Android steering boost changes heading about 50% more at low and high speeds', () => {
+  const points = Array.from({ length: 101 }, (_, i) => [0, 0, i * 0.5]);
+  const track = buildSpaTrack([...points, [10, 0, 50], [10, 0, 0]]);
+
+  function heading(speed, steeringBoost) {
+    const engine = createRaceEngine(track, { steeringBoost });
+    Object.assign(engine.state, { phase: 'racing', z: 20, yaw: 0, vx: speed / (3.6 * SPA_SCALE) });
+    engine.setInput({ steer: 0.22 });
+    for (let step = 0; step < 24; step++) engine.step(1 / 120);
+    assert.equal(engine.state.surface, 'asphalt');
+    assert.ok(engine.state.yaw < 0);
+    return engine.state.yaw;
+  }
+
+  for (const speed of [20, 75, 120, 300]) {
+    const ratio = heading(speed, 0.5) / heading(speed, 0);
+    assert.ok(Math.abs(ratio - 1.5) < 0.08, `steering multiplier at ${speed} km/h: ${ratio}`);
+  }
+});
+
 test('full steering lock turns the car more than a partial input at corner-entry speed', () => {
   const track = makeOvalTrack(34);
   const headings = [];

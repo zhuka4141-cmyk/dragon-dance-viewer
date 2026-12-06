@@ -801,6 +801,8 @@ main.is-driving[data-drive="spa"] .spa-controls {
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
+.android-build .pedal-cluster { --pedal-scale: 1.3; }
+
 .pedal-cluster {
   pointer-events: auto;
   display: flex;
@@ -810,6 +812,8 @@ main.is-driving[data-drive="spa"] .spa-controls {
   user-select: none;
 }
 .pedal-btn {
+  width: calc(var(--pedal-width) * var(--pedal-scale, 1));
+  height: min(calc(var(--pedal-height) * var(--pedal-scale, 1)), max(var(--pedal-height), 32vh));
   display: grid;
   align-content: center;
   justify-items: center;
@@ -826,13 +830,13 @@ main.is-driving[data-drive="spa"] .spa-controls {
   transition: transform 0.16s var(--ease-out), background-color 0.18s ease, box-shadow 0.18s ease;
 }
 .pedal-brake {
-  width: 82px;
-  height: 104px;
+  --pedal-width: 82px;
+  --pedal-height: 104px;
   background: linear-gradient(165deg, rgba(168, 42, 42, 0.65), rgba(88, 18, 22, 0.82));
 }
 .pedal-gas {
-  width: 88px;
-  height: 132px;
+  --pedal-width: 88px;
+  --pedal-height: 132px;
   background: linear-gradient(165deg, rgba(255, 114, 42, 0.72), rgba(168, 52, 16, 0.86));
 }
 .pedal-btn strong { font-size: 14px; font-weight: 800; letter-spacing: 0.06em; }
@@ -1126,8 +1130,8 @@ main.is-driving[data-drive="spa"] .spa-controls {
   #drive-toggle { min-width: 88px; padding: 0 11px; }
   #assembly-toggle { min-width: 80px; }
   .steering-wheel { --wheel-size: 132px; }
-  .pedal-brake { width: 68px; height: 90px; }
-  .pedal-gas { width: 74px; height: 112px; }
+  .pedal-brake { --pedal-width: 68px; --pedal-height: 90px; }
+  .pedal-gas { --pedal-width: 74px; --pedal-height: 112px; }
   .drive-bar { gap: 8px 10px; padding: 8px 12px; }
   .drive-speed-block strong { font-size: 22px; min-width: 42px; }
   .hud-rpm-wrap, .hud-progress-wrap { width: 52px; }
@@ -1203,10 +1207,10 @@ main.is-driving[data-drive="spa"] .spa-controls {
   .wheel-gear { font-size: 14px; }
   .wheel-hint, .pedal-btn span { display: none; }
   .pedal-cluster { gap: 8px; }
-  .pedal-btn { width: clamp(52px, 17vh, 68px); border-radius: 14px; }
+  .pedal-btn { --pedal-width: clamp(52px, 17vh, 68px); border-radius: 14px; }
   .pedal-btn strong { font-size: 12px; white-space: nowrap; }
-  .pedal-brake { height: clamp(44px, 14vh, 60px); }
-  .pedal-gas { height: clamp(54px, 18vh, 76px); }
+  .pedal-brake { --pedal-height: clamp(44px, 14vh, 60px); }
+  .pedal-gas { --pedal-height: clamp(54px, 18vh, 76px); }
   .drive-finish { grid-template-rows: minmax(0, 1fr); }
   .finish-card { max-height: 100%; overflow-y: auto; }
 }

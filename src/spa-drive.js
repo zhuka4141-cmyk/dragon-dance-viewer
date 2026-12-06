@@ -316,7 +316,7 @@ function computeGearAndRpm(speedKmh, throttle, reversing) {
  * - 空气动力学下压力（∝ v²）+ 前后载荷转移（刹车点头/加速抬头/弯道侧倾）
  * - 8 挡自动变速箱 + 换挡顿挫与降挡自动补油 + 350 km/h F1 极速调校
  */
-export function createRaceEngine(track) {
+export function createRaceEngine(track, { steeringBoost = 0 } = {}) {
   const input = { steer: 0, throttle: 0, brake: 0 };
   const brakeDrift = createBrakeDrift(90);
   const state = {
@@ -512,6 +512,7 @@ export function createRaceEngine(track) {
     const rawSpeedNorm = Math.abs(state.vx) / REF_HIGH_SPEED_MPS;
     const speedRatio = Math.min(1, rawSpeedNorm);
     const gripSteer = Math.max(0, 1 - drift * 4);
+    const activeSteeringBoost = steeringBoost * gripSteer;
     const cornerBlend = Math.min(1, Math.max(0, (speedRatio - 0.30) / 0.43));
     const cornerResponse = (1 - cornerBlend ** 2 * (3 - 2 * cornerBlend)) * gripSteer;
     // Blend the steering ratio from 65 to 281 km/h, restoring normal response as the tires settle after a drift.
@@ -529,6 +530,7 @@ export function createRaceEngine(track) {
     const turnGain = LOW_SPEED_TURN_GAIN * cornerResponse;
     const cornerTurn = turnGain ? Math.atan(Math.tan(baseTurn) * (1 + turnGain)) : baseTurn;
     const deltaRight = cornerTurn * (1 + (steeringScale - 1) * gripSteer);
+    const steeringCurvature = Math.tan(deltaRight) * (1 + activeSteeringBoost);
     state.frontSteerRad = -deltaRight;
 
     const projBefore = track.project(state.x, state.z, state.trackIndex);
@@ -609,7 +611,7 @@ export function createRaceEngine(track) {
         const absVx = Math.abs(state.vx);
         if (absVx < 0.28) {
           // 低速真实阿克曼几何转向
-          const ackermannYawRate = -(state.vx * Math.tan(deltaRight)) / WHEELBASE;
+          const ackermannYawRate = -(state.vx * steeringCurvature) / WHEELBASE;
           state.yawRate = damp(state.yawRate, ackermannYawRate, 18, h);
           state.vy = damp(state.vy, 0, 22, h);
         } else {
@@ -629,7 +631,9 @@ export function createRaceEngine(track) {
 
           const ay = fyFront + fyRear;
           const yawResponse = 1 + 1.45 * cornerResponse + 0.25 * highSpeedResponse * gripSteer;
-          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * yawResponse;
+          // Tire slip and yaw damping absorb part of the torque increase, especially at corner speeds.
+          const steeringGain = 1 + activeSteeringBoost * (1.8 - 0.5 * highSpeedResponse);
+          const yawTorque = -(fyFront * LF - fyRear * LR) * 32 * yawResponse * steeringGain;
 
           const yawDamp = -state.yawRate * (3.6 + 1.8 * speedRatio - 1.8 * cornerResponse);
           const driftYawTorque = -deltaRight * drift * 58;
